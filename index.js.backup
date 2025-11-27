@@ -1,0 +1,457 @@
+const express = require("express");
+const OpenAI = require("openai");
+const { createClient } = require("redis");
+const { WebSocketServer } = require('ws');
+const http = require('http');
+
+const app = express();
+app.use(express.json());
+
+// Enable CORS for frontend
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', '*');
+  next();
+});
+
+const server = http.createServer(app);
+
+// WebSocket server for frontend connections
+const wss = new WebSocketServer({ server, path: '/stream' });
+
+const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const VECTOR_STORE_ID = process.env.VECTOR_STORE_ID || "vs_69235e12dfa88191a1e385f110cd102d";
+const ASSISTANT_ID = process.env.ASSISTANT_ID || "asst_N5910tFrQ8PZlrEUFvr3a6rV";
+
+const REDIS_URL = process.env.REDIS_URL;
+const redis = createClient({ url: REDIS_URL });
+const MEMORY_TTL = 7 * 24 * 60 * 60;
+
+redis.on("error", (err) => console.error("[REDIS ERR]", err.message));
+redis.connect().then(() => console.log("[REDIS] Connected"));
+
+const TEST_DRIVER_ID = "Andy123";
+
+// Store active frontend connections
+const frontendClients = new Map();
+
+wss.on('connection', (ws, req) => {
+  const clientId = Date.now();
+  console.log('[FRONTEND] Connected:', clientId);
+  
+  frontendClients.set(clientId, ws);
+  
+  ws.on('message', (message) => {
+    try {
+      const data = JSON.parse(message);
+      console.log('[FRONTEND MSG]', data);
+    } catch (err) {
+      console.error('[FRONTEND ERR]', err.message);
+    }
+  });
+  
+  ws.on('close', () => {
+    console.log('[FRONTEND] Disconnected:', clientId);
+    frontendClients.delete(clientId);
+  });
+  
+  // Send welcome message
+  ws.send(JSON.stringify({
+    type: 'connected',
+    message: 'Connected to AGY Bridge Stream',
+    timestamp: new Date().toISOString()
+  }));
+});
+
+// Broadcast to all connected frontends
+function broadcastToFrontend(data) {
+  const message = JSON.stringify(data);
+  let sent = 0;
+  
+  frontendClients.forEach((client, id) => {
+    if (client.readyState === 1) { // WebSocket.OPEN
+      client.send(message);
+      sent++;
+    } else {
+      frontendClients.delete(id);
+    }
+  });
+  
+  if (sent > 0) {
+    console.log(`[BROADCAST] Sent to ${sent} clients`);
+  }
+}
+
+function getCallerId(req, body) {
+  if (body.extra_body?.caller_id) return body.extra_body.caller_id;
+  if (body.extra_body?.phone_number) return `phone:${body.extra_body.phone_number}`;
+  const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
+  return `ip:${ip}`;
+}
+
+async function storeMemory(callerId, userMessage, assistantMessage) {
+  try {
+    const key = `memory:${callerId}`;
+    const timestamp = new Date().toISOString();
+    const existing = await redis.get(key);
+    let memory = existing ? JSON.parse(existing) : { conversations: [] };
+    
+    memory.conversations.push({
+      timestamp,
+      user: userMessage,
+      assistant: assistantMessage
+    });
+    
+    if (memory.conversations.length > 20) {
+      memory.conversations = memory.conversations.slice(-20);
+    }
+    
+    await redis.setEx(key, MEMORY_TTL, JSON.stringify(memory));
+  } catch (err) {
+    console.error("[MEMORY ERR]", err.message);
+  }
+}
+
+async function getMemory(callerId) {
+  try {
+    const key = `memory:${callerId}`;
+    const data = await redis.get(key);
+    if (data) {
+      const memory = JSON.parse(data);
+      console.log("[MEMORY] Found", memory.conversations.length, "exchanges");
+      return memory;
+    }
+  } catch (err) {
+    console.error("[MEMORY ERR]", err.message);
+  }
+  return null;
+}
+
+function buildMemoryMessage(memory) {
+  if (!memory || !memory.conversations.length) return null;
+  
+  const recent = memory.conversations.slice(-5);
+  let content = `\n\n[RECENT CALLS]\n`;
+  
+  for (const conv of recent) {
+    content += `Caller: "${conv.user}"\nYou: "${conv.assistant}"\n\n`;
+  }
+  
+  return content;
+}
+
+function detectSearchContext(messages) {
+  const recentText = messages?.slice(-3).map(m => m.content || "").join(" ").toLowerCase() || "";
+  
+  const truckMatch = recentText.match(/truck[:\s-]*([a-z0-9-]+)/i) || recentText.match(/trk[:\s-]*(\d+)/i);
+  const trailerMatch = recentText.match(/trailer[:\s-]*([a-z0-9-]+)/i) || recentText.match(/trl[:\s-]*(\d+)/i);
+  const tripMatch = recentText.match(/trip[:\s-]*([a-z0-9-]+)/i);
+  
+  if (truckMatch) {
+    return {
+      type: "truck",
+      id: truckMatch[1],
+      query: `truck ${truckMatch[1]} maintenance records equipment history`
+    };
+  }
+  
+  if (trailerMatch) {
+    return {
+      type: "trailer", 
+      id: trailerMatch[1],
+      query: `trailer ${trailerMatch[1]} maintenance records equipment history`
+    };
+  }
+  
+  if (tripMatch) {
+    return {
+      type: "trip",
+      id: tripMatch[1],
+      query: `trip ${tripMatch[1]} delivery load information`
+    };
+  }
+  
+  if (recentText.includes("safety") || recentText.includes("violation") || recentText.includes("incident")) {
+    return {
+      type: "safety",
+      query: "safety violations incidents accidents records"
+    };
+  }
+  
+  return {
+    type: "driver",
+    query: "all records incidents violations trips deliveries notes"
+  };
+}
+
+async function searchVectorInBackground(callerId, driverId, messages) {
+  const searchKey = `vectorsearch:${callerId}`;
+  
+  const inProgress = await redis.get(searchKey);
+  if (inProgress) {
+    console.log("[SEARCH] Already in progress");
+    return;
+  }
+  
+  await redis.setEx(searchKey, 30, "in_progress");
+  
+  const context = detectSearchContext(messages);
+  console.log("[BACKGROUND SEARCH]", context.type, "-", context.id || driverId);
+  
+  // Broadcast search start
+  broadcastToFrontend({
+    type: 'search_started',
+    caller_id: callerId,
+    driver_id: driverId,
+    search_context: context,
+    timestamp: new Date().toISOString()
+  });
+  
+  try {
+    let searchQuery = `Search AGY Logistics records for `;
+    
+    if (context.type === "driver") {
+      searchQuery += `driver ${driverId}. Find ${context.query}.`;
+    } else if (context.id) {
+      searchQuery += `${context.type} ${context.id}. Also search for driver ${driverId}. Find ${context.query}.`;
+    } else {
+      searchQuery += `driver ${driverId}. Focus on ${context.query}.`;
+    }
+    
+    const thread = await client.beta.threads.create({
+      messages: [{
+        role: "user",
+        content: searchQuery
+      }]
+    });
+    
+    const run = await client.beta.threads.runs.create(thread.id, {
+      assistant_id: ASSISTANT_ID
+    });
+    
+    let attempts = 0;
+    let runStatus = await client.beta.threads.runs.retrieve(thread.id, run.id);
+    
+    while (runStatus.status !== "completed" && runStatus.status !== "failed" && attempts < 60) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      runStatus = await client.beta.threads.runs.retrieve(thread.id, run.id);
+      attempts++;
+    }
+    
+    if (runStatus.status === "completed") {
+      const messages = await client.beta.threads.messages.list(thread.id);
+      const assistantMessage = messages.data[0];
+      
+      if (assistantMessage && assistantMessage.content[0]) {
+        const contextText = assistantMessage.content[0].text.value;
+        
+        await redis.setEx(`vectorcontext:${callerId}`, 600, contextText);
+        await redis.del(searchKey);
+        
+        console.log("[VECTOR CONTEXT READY]", contextText.length, "chars");
+        
+        // Broadcast search complete
+        broadcastToFrontend({
+          type: 'search_completed',
+          caller_id: callerId,
+          driver_id: driverId,
+          records_found: contextText.length > 0,
+          timestamp: new Date().toISOString()
+        });
+        
+        return contextText;
+      }
+    } else {
+      await redis.del(searchKey);
+      
+      // Broadcast search timeout
+      broadcastToFrontend({
+        type: 'search_timeout',
+        caller_id: callerId,
+        driver_id: driverId,
+        timestamp: new Date().toISOString()
+      });
+    }
+    
+  } catch (err) {
+    console.error("[VECTOR SEARCH ERR]", err.message);
+    await redis.del(searchKey);
+    
+    broadcastToFrontend({
+      type: 'search_error',
+      caller_id: callerId,
+      error: err.message,
+      timestamp: new Date().toISOString()
+    });
+  }
+  
+  return null;
+}
+
+async function getVectorContext(callerId) {
+  try {
+    const context = await redis.get(`vectorcontext:${callerId}`);
+    if (context) {
+      return `\n\n[DATABASE RECORDS]\n${context}\n[END RECORDS]\n`;
+    }
+  } catch (err) {
+    console.error("[VECTOR CONTEXT ERR]", err.message);
+  }
+  return "";
+}
+
+function shouldTriggerSearch(messages) {
+  const userMessages = messages?.filter(m => m.role === "user") || [];
+  return userMessages.length === 2;
+}
+
+function detectDriverId(messages) {
+  const recentMessages = messages?.slice(-3) || [];
+  for (const msg of recentMessages) {
+    if (msg.role === "user" && msg.content) {
+      const match = msg.content.match(/(?:driver\s*(?:id|ID)\s*(?:is\s*)?)?(Andy\d+|[A-Z]{3,}\d+)/i);
+      if (match) {
+        return match[1];
+      }
+    }
+  }
+  return TEST_DRIVER_ID;
+}
+
+app.get("/", (req, res) => res.send("AGY Bridge v4 - WebSocket Stream"));
+
+app.get("/health", (req, res) => {
+  res.json({
+    status: "ok",
+    frontendClients: frontendClients.size,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.post("/chat/completions", async (req, res) => {
+  const { messages, stream } = req.body;
+  const start = Date.now();
+  
+  const callerId = getCallerId(req, req.body);
+  
+  const memory = await getMemory(callerId);
+  const memoryContent = buildMemoryMessage(memory);
+  
+  if (shouldTriggerSearch(messages)) {
+    const driverId = detectDriverId(messages);
+    console.log("[TRIGGER SEARCH]", driverId);
+    
+    searchVectorInBackground(callerId, driverId, messages).catch(err => {
+      console.error("[SEARCH ERR]", err.message);
+    });
+  }
+  
+  const vectorContext = await getVectorContext(callerId);
+  
+  let finalMessages = [];
+  
+  if (messages && messages.length > 0) {
+    for (const msg of messages) {
+      if (msg.role === "system") {
+        finalMessages.push({
+          role: "system",
+          content: msg.content + (memoryContent || "") + vectorContext
+        });
+      } else {
+        finalMessages.push(msg);
+      }
+    }
+  }
+  
+  if (!finalMessages.some(m => m.role === "system")) {
+    finalMessages.unshift({
+      role: "system",
+      content: `You are AGY Logistics assistant.${memoryContent || ""}${vectorContext}`
+    });
+  }
+  
+  const userMessage = messages?.filter(m => m.role === "user").pop()?.content || "";
+  console.log("[REQ]", userMessage.substring(0, 40), vectorContext ? "✓CTX" : "");
+  
+  // Broadcast user message to frontend
+  broadcastToFrontend({
+    type: 'user_message',
+    caller_id: callerId,
+    message: userMessage,
+    timestamp: new Date().toISOString(),
+    has_context: !!vectorContext
+  });
+
+  try {
+    if (stream) {
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.flushHeaders();
+
+      const completion = await client.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: finalMessages,
+        stream: true
+      });
+
+      let fullResponse = "";
+      for await (const chunk of completion) {
+        res.write("data: " + JSON.stringify(chunk) + "\n\n");
+        fullResponse += chunk.choices[0]?.delta?.content || "";
+      }
+      res.write("data: [DONE]\n\n");
+      
+      // Broadcast agent response to frontend
+      broadcastToFrontend({
+        type: 'agent_response',
+        caller_id: callerId,
+        message: fullResponse,
+        timestamp: new Date().toISOString(),
+        latency_ms: Date.now() - start
+      });
+      
+      storeMemory(callerId, userMessage, fullResponse);
+      console.log("[DONE]", Date.now() - start, "ms");
+      res.end();
+      return;
+    }
+
+    const completion = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: finalMessages
+    });
+    
+    const assistantMessage = completion.choices[0]?.message?.content || "";
+    
+    // Broadcast agent response
+    broadcastToFrontend({
+      type: 'agent_response',
+      caller_id: callerId,
+      message: assistantMessage,
+      timestamp: new Date().toISOString(),
+      latency_ms: Date.now() - start
+    });
+    
+    storeMemory(callerId, userMessage, assistantMessage);
+    
+    console.log("[DONE]", Date.now() - start, "ms");
+    res.json(completion);
+  } catch (err) {
+    console.error("[ERR]", err.message);
+    
+    broadcastToFrontend({
+      type: 'error',
+      caller_id: callerId,
+      error: err.message,
+      timestamp: new Date().toISOString()
+    });
+    
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const PORT = process.env.PORT || 8080;
+server.listen(PORT, () => {
+  console.log(`AGY Bridge with WebSocket Stream running on port ${PORT}`);
+  console.log(`WebSocket endpoint: ws://localhost:${PORT}/stream`);
+});
