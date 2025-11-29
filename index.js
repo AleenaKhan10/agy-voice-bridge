@@ -45,8 +45,8 @@ OUTPUT JSON: {"is_meaningful":true/false,"summary":"...","category":"...","sever
 
 function extractDriverContext(body) {
   if (body.driver_id) {
-    return {
-      driverId: body.driver_id,
+    return { 
+      driverId: body.driver_id, 
       driverName: body.driver_name || null,
       callType: body.call_type || "general",
       violations: body.violations || [],
@@ -117,7 +117,7 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
     // Use existing memory if passed, avoid re-fetching
     let memory = existingMemory || { caller_id: callerId, driver_id: driverId, sessions: [], created_at: new Date().toISOString() };
     if (driverId) memory.driver_id = driverId;
-
+    
     let currentSession;
     const lastSession = memory.sessions[memory.sessions.length - 1];
     if (!lastSession || (now - lastSession.last_activity) > CONFIG.SESSION_GAP_MS) {
@@ -130,7 +130,7 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
     }
     currentSession.exchanges.push({ timestamp: new Date().toISOString(), user: userMessage, assistant: assistantMessage });
     memory.updated_at = new Date().toISOString();
-
+    
     // Fire and forget - don't await
     redis.set(`memory:${callerId}`, JSON.stringify(memory), "EX", CONFIG.MEMORY_TTL).catch(err => console.error("[MEMORY STORE ERR]", err.message));
     return memory;
@@ -156,17 +156,17 @@ async function loadTripData(driverId) {
 
 function formatTripContext(t) {
   if (!t) return "";
-
+  
   const origin = t.pickupCity || t.shipperName || "pickup";
   const destination = t.deliveryCity || t.destinationName || "delivery";
-
+  
   let trailerStatus = "OK";
   if (t.trailerCheck === "🔴") trailerStatus = "⚠️ PROBLEM";
   else if (t.trailerCheck === "❓") trailerStatus = "Unknown";
-
+  
   const fuel = t.fuelPercent ? String(t.fuelPercent).replace(/\n/g, '').trim() : "?";
   const miles = t.milesLeft ? String(t.milesLeft).replace(/\n/g, '').trim() : "?";
-
+  
   return `[CURRENT TRIP DATA]
 Route: ${origin} → ${destination}
 Status: ${t.status || "unknown"}
@@ -182,20 +182,20 @@ Loaded Miles: ${t.loadedMiles || "?"}`;
 
 function formatViolationContext(driverContext) {
   if (!driverContext?.violations?.length) return "";
-
+  
   let ctx = `\n[CALL PURPOSE: ${driverContext.callType?.toUpperCase() || 'VIOLATION CALL'}]\n`;
   ctx += `Driver: ${driverContext.driverName || driverContext.driverId}\n\n`;
   ctx += `ISSUES TO ADDRESS:\n`;
-
+  
   for (const v of driverContext.violations) {
     const icon = v.type === "VIOLATION" ? "🔴" : "🟡";
     ctx += `${icon} ${v.type}: ${v.description}\n`;
   }
-
+  
   if (driverContext.customRules) {
     ctx += `\nSPECIAL INSTRUCTIONS: ${driverContext.customRules}\n`;
   }
-
+  
   return ctx;
 }
 
@@ -205,11 +205,11 @@ async function searchVectorStore(query, driverId) {
     const cacheKey = `vector_cache:${driverId || ""}:${query.substring(0, 50)}`;
     const cached = await redis.get(cacheKey);
     if (cached) return JSON.parse(cached);
-
+    
     const thread = await openai.beta.threads.create();
     await openai.beta.threads.messages.create(thread.id, { role: "user", content: `Search driver ${driverId}: ${query}` });
     const run = await openai.beta.threads.runs.create(thread.id, { assistant_id: ASSISTANT_ID });
-
+    
     let runStatus = run;
     const startTime = Date.now();
     while (runStatus.status !== "completed" && runStatus.status !== "failed") {
@@ -218,7 +218,7 @@ async function searchVectorStore(query, driverId) {
       runStatus = await openai.beta.threads.runs.retrieve(thread.id, run.id);
     }
     if (runStatus.status === "failed") return null;
-
+    
     const messages = await openai.beta.threads.messages.list(thread.id);
     const result = messages.data.find(m => m.role === "assistant")?.content?.[0]?.text?.value;
     if (result) redis.set(cacheKey, JSON.stringify(result), "EX", CONFIG.VECTOR_CACHE_TTL).catch(() => {});
@@ -272,7 +272,7 @@ async function saveToAirtable(extraction, memory) {
     const session = memory.sessions[memory.sessions.length - 1];
     let text = "";
     for (const ex of session.exchanges) text += `Driver: ${ex.user}\nAgent: ${ex.assistant}\n\n`;
-
+    
     await memoryTable.create({
       "Driver ID": extraction.entities?.driver_id || memory.driver_id || "",
       "Trip ID": extraction.entities?.trip_id || session.trip_ids?.[0] || "",
@@ -309,40 +309,40 @@ app.post("/chat/completions", async (req, res) => {
   const start = Date.now();
   const callerId = getCallerId(req, req.body);
   const driverContext = extractDriverContext(req.body);
-
+  
   try {
     // PARALLEL: Load memory and trip data at same time
     const t0 = Date.now();
     const memoryPromise = loadMemory(callerId);
     const driverIdFromContext = driverContext?.driverId;
-
+    
     // Get memory first to check for driver ID
     const memory = await memoryPromise;
     const driverId = driverIdFromContext || memory?.driver_id;
-
+    
     // Now load trip data (can't do fully parallel without driver ID)
     const tripData = driverId ? await loadTripData(driverId) : null;
     const t1 = Date.now();
-
+    
     const userMsg = messages?.filter(m => m.role === "user").slice(-1)[0]?.content || "";
     const tripId = detectTripId(messages) || memory?.sessions?.slice(-1)[0]?.trip_ids?.slice(-1)[0];
-
+    
     console.log(`[REQ] ${userMsg.substring(0, 40)} ${driverId ? '✓' + driverId : ''} [redis:${t1-t0}ms]`);
-
+    
     // Vector search only if needed (usually not)
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
-
+    
     const context = buildContext(memory, vectorResults, tripData, driverContext);
     let gptMessages = [...messages];
     const sysIdx = gptMessages.findIndex(m => m.role === "system");
     if (sysIdx >= 0) gptMessages[sysIdx].content += "\n\n" + context;
     else if (context) gptMessages.unshift({ role: "system", content: context });
-
+    
     resetInactivityTimer(callerId);
-
+    
     const t2 = Date.now();
-
+    
     if (stream) {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
