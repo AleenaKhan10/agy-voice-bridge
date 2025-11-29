@@ -1,100 +1,102 @@
-const express = require("express");
-const OpenAI = require("openai");
-const { createClient } = require("redis");
-const { WebSocketServer } = require('ws');
+const express = require('express');
+const cors = require('cors');
 const http = require('http');
-const axios = require('axios');
+const { WebSocketServer } = require('ws');
+const Redis = require('ioredis');
+const OpenAI = require('openai');
+const Airtable = require('airtable');
 
 const app = express();
+app.use(cors());
 app.use(express.json());
 
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', '*');
-  next();
-});
-
+// Create HTTP server and WebSocket
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/stream' });
 
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-const VECTOR_STORE_ID = process.env.VECTOR_STORE_ID || "vs_69235e12dfa88191a1e385f110cd102d";
+const VERSION = '5.9.0';
+const VERSION_NAME = 'AGY Voice Bridge v5.9.0 - WebSocket Dashboard';
 
-const REDIS_URL = process.env.REDIS_URL;
-const redis = createClient({ url: REDIS_URL });
-const MEMORY_TTL = 7 * 24 * 60 * 60;
-const SESSION_GAP_MS = 10 * 60 * 1000;
-const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
+const CONFIG = {
+  CHAT_MODEL: process.env.CHAT_MODEL || 'gpt-5.1',
+  EXTRACTION_MODEL: process.env.EXTRACTION_MODEL || 'gpt-5.1',
+  MEMORY_TTL: 604800,
+  SESSION_GAP_MS: 600000,
+  VECTOR_CACHE_TTL: 600,
+  VECTOR_TIMEOUT_MS: 3000,
+  COMPLETION_DELAY_MS: 5000,
+  INACTIVITY_TIMEOUT_MS: 30000,
+  MIN_EXCHANGES_FOR_EXTRACTION: 2,
+};
 
-const AIRTABLE_API_KEY = process.env.AIRTABLE_API_KEY;
-const AIRTABLE_BASE_ID = process.env.AIRTABLE_BASE_ID || "app7EhEYyXiYWhwcD";
-const AIRTABLE_TABLE = process.env.AIRTABLE_TABLE || "tbl8RVSXN1cbW6QJB";
-
-redis.on("error", (err) => console.error("[REDIS ERR]", err.message));
-redis.connect().then(() => console.log("[REDIS] Connected"));
-
-const TEST_DRIVER_ID = "123Andy";
+// ============================================================================
+// WEBSOCKET - Frontend Dashboard Connections
+// ============================================================================
 const frontendClients = new Map();
-const pendingCompletions = new Map();
-const inactivityTimers = new Map();
-const COMPLETION_DELAY_MS = 5000;
 
-const ENDING_PATTERNS = [
-  /\b(goodbye|bye|bye-bye|take care)\b/i,
-  /\b(thank you|thanks)\b/i,
-  /\b(have a good|have a nice|have a great)\s+(day|one|night)\b/i,
-  /\b(that's all|that's it|nothing else|all set|we're good|im good|i'm good)\b/i,
-  /\b(talk to you later|talk soon|catch you later)\b/i,
-  /\b(appreciate it|appreciate your help)\b/i,
-  /\b(record that|note that|log that|got it recorded|make a note)\b/i,
-  /\b(that's everything|nothing more|all done|we're done)\b/i,
-  /\b(perfect|sounds good|great|okay then)\s*[.!]?\s*$/i
-];
+wss.on('connection', function(ws) {
+  const clientId = Date.now();
+  console.log('[WS] Dashboard connected:', clientId);
+  frontendClients.set(clientId, ws);
+  
+  ws.on('close', function() {
+    console.log('[WS] Dashboard disconnected:', clientId);
+    frontendClients.delete(clientId);
+  });
+  
+  ws.on('error', function(err) {
+    console.error('[WS] Error:', err.message);
+    frontendClients.delete(clientId);
+  });
+  
+  ws.send(JSON.stringify({
+    type: 'connected',
+    version: VERSION,
+    timestamp: new Date().toISOString()
+  }));
+});
 
-const AGENT_ENDING_PATTERNS = [
-  /\b(goodbye|bye|take care)\b/i,
-  /\b(have a (good|great|nice|safe))\b/i,
-  /\b(stay safe|safe travels|drive safe)\b/i,
-  /\b(noted|recorded|logged|got it|will do)\b/i,
-  /\b(anything else|need anything)\b/i
-];
-
-function detectCallEnding(userMessage, assistantMessage) {
-  const userEnding = ENDING_PATTERNS.some(p => p.test(userMessage));
-  const agentEnding = AGENT_ENDING_PATTERNS.some(p => p.test(assistantMessage));
-  if (userEnding && agentEnding) return { ending: true, confidence: 'high' };
-  if (userEnding) return { ending: true, confidence: 'medium' };
-  if (agentEnding && assistantMessage.includes('?') === false) return { ending: true, confidence: 'low' };
-  return { ending: false, confidence: 'none' };
-}
-
-function detectDriverIdFromText(text) {
-  if (!text) return null;
-  const match = text.match(/\b(\d{3,4}[A-Z][a-z]+)\b/);
-  return match ? match[1] : null;
-}
-
-function detectTripIdFromText(text) {
-  if (!text) return null;
-  const trMatch = text.match(/\b(TR-\d{7,10}(?:-\d{2})?)\b/i);
-  if (trMatch) return trMatch[1].toUpperCase();
-  const shMatch = text.match(/\b(SH-\d{7,10})\b/i);
-  if (shMatch) return shMatch[1].toUpperCase();
-  const tripNumMatch = text.match(/trip\s*(?:#|number|id|num)?\s*[:\-]?\s*(\d{5,10})/i);
-  if (tripNumMatch) return `TR-${tripNumMatch[1]}`;
-  const shipNumMatch = text.match(/shipment\s*(?:#|number|id|num)?\s*[:\-]?\s*(\d{5,10})/i);
-  if (shipNumMatch) return `SH-${shipNumMatch[1]}`;
-  const bareMatch = text.match(/\b(\d{6})\b/);
-  if (bareMatch && /trip|delivery|load|shipment/i.test(text)) return `TR-${bareMatch[1]}`;
-  return null;
+function broadcast(eventType, data) {
+  const message = JSON.stringify({
+    type: eventType,
+    timestamp: new Date().toISOString(),
+    ...data
+  });
+  
+  frontendClients.forEach(function(client, id) {
+    if (client.readyState === 1) {
+      client.send(message);
+    } else {
+      frontendClients.delete(id);
+    }
+  });
 }
 
 // ============================================================================
-// IMPROVED EXTRACTION PROMPT (v5.7) - Based on ChatGPT analysis
+// REDIS CONNECTIONS
 // ============================================================================
+const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: true });
+redis.on('error', function(err) { console.error('[REDIS ERR]', err.message); });
 
+let redisTripData = null;
+if (process.env.REDIS_TRIP_URL) {
+  redisTripData = new Redis(process.env.REDIS_TRIP_URL, { maxRetriesPerRequest: 3, lazyConnect: true });
+  redisTripData.on('error', function(err) { console.error('[REDIS TRIP ERR]', err.message); });
+}
+
+// ============================================================================
+// OPENAI & AIRTABLE
+// ============================================================================
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const airtable = new Airtable({ apiKey: process.env.AIRTABLE_API_KEY });
+const memoryBase = airtable.base(process.env.AIRTABLE_BASE_ID);
+const memoryTable = memoryBase(process.env.AIRTABLE_TABLE);
+const ASSISTANT_ID = process.env.AGY_ASSISTANT_ID;
+
+// ============================================================================
+// EXTRACTION PROMPT
+// ============================================================================
 const EXTRACTION_PROMPT = `You are a memory extraction system for AGY Logistics, a refrigerated freight company.
-
 Analyze this SINGLE CALL SESSION and determine:
 1. Is this MEANINGFUL enough to store?
 2. If yes, extract the information.
@@ -187,699 +189,542 @@ Respond in JSON:
   "category": "Delivery|Pickup|Complaint|Inquiry|InTransit|Accident",
   "severity": "info|low|medium|high|critical",
   "summary": "2-3 sentence summary of THIS CALL ONLY"
+}`;
+
+// ============================================================================
+// DRIVER CONTEXT EXTRACTION
+// ============================================================================
+function extractDriverContext(body) {
+  if (body.driver_id) {
+    return {
+      driverId: body.driver_id,
+      driverName: body.driver_name || null,
+      callType: body.call_type || 'general',
+      violations: body.violations || [],
+      customRules: body.custom_rules || '',
+    };
+  }
+  if (body.drivers && body.drivers.length > 0) {
+    const d = body.drivers[0];
+    return {
+      driverId: d.driverId,
+      driverName: d.driverName,
+      phoneNumber: d.phoneNumber,
+      callType: body.callType || 'general',
+      violations: d.violations && d.violations.violationDetails ? d.violations.violationDetails : [],
+      customRules: d.customRules || '',
+    };
+  }
+  return null;
 }
 
-SEVERITY GUIDE:
-- critical: accident, injury, load refused, major breakdown, reefer failure with temp breach
-- high: significant delay (2+ hrs), safety concern, equipment down, HOS violation risk
-- medium: moderate delay (30min-2hr), minor equipment issue, schedule change, detention
-- low: minor update, small delay (<30min), routine change, waiting
-- info: status update, no problems, arrived on time
+function getCallerId(req, body) {
+  const ctx = extractDriverContext(body);
+  if (ctx && ctx.phoneNumber) return ctx.phoneNumber.replace(/\D/g, '');
+  return body.caller_id || body.conversation_id || req.headers['x-conversation-id'] || req.headers['x-caller-id'] || req.ip || 'unknown';
+}
 
-IMPORTANT: 
-- Use exact field values shown above (lowercase severity, exact category names)
-- If KNOWN DRIVER ID is provided at top, use that exact value for driver_id
-- Trip IDs start with TR- or SH-
+function getDriverId(body, memory) {
+  const ctx = extractDriverContext(body);
+  if (ctx && ctx.driverId) return ctx.driverId;
+  if (memory && memory.driver_id) return memory.driver_id;
+  return null;
+}
 
-CALL SESSION:
-`;
-
-// ============================================================================
-// SESSION-BASED MEMORY MANAGEMENT
-// ============================================================================
-
-async function getMemory(callerId) {
-  try {
-    const data = await redis.get(`memory:${callerId}`);
-    if (data) {
-      const memory = JSON.parse(data);
-      const sessionCount = memory.sessions?.length || 0;
-      const totalExchanges = memory.sessions?.reduce((sum, s) => sum + (s.exchanges?.length || 0), 0) || 0;
-      console.log("[MEMORY] Found", sessionCount, "sessions,", totalExchanges, "total exchanges", memory.driver_id ? `(driver: ${memory.driver_id})` : "");
-      return memory;
+function detectTripId(messages) {
+  const pattern = /TR-\d{10}-\d{2}/i;
+  for (var i = 0; i < messages.length; i++) {
+    if (messages[i].content) {
+      const match = messages[i].content.match(pattern);
+      if (match) return match[0].toUpperCase();
     }
+  }
+  return null;
+}
+
+function needsVectorSearch(message) {
+  if (!message || message.length < 20) return false;
+  return /\b(violation|accident|incident|history|record|past|previous|check my|look up)\b/i.test(message);
+}
+
+const ENDING_PATTERNS = [/\b(goodbye|bye|bye-bye|take care|that'?s all|that'?s it|all set|i'?m done|thanks,? bye|10-4|over and out)\b/i];
+function isUserEnding(msg) {
+  return msg && msg.length < 100 && ENDING_PATTERNS.some(function(p) { return p.test(msg); });
+}
+
+// ============================================================================
+// MEMORY FUNCTIONS
+// ============================================================================
+async function loadMemory(callerId) {
+  try {
+    const data = await redis.get('memory:' + callerId);
+    return data ? JSON.parse(data) : null;
   } catch (err) {
-    console.error("[MEMORY ERR]", err.message);
+    console.error('[MEMORY ERR]', err.message);
+    return null;
   }
-  return null;
 }
 
-function getCurrentSession(memory) {
-  if (!memory?.sessions?.length) return null;
-  const lastSession = memory.sessions[memory.sessions.length - 1];
-  
-  if (lastSession.exchanges?.length > 0) {
-    const lastExchange = lastSession.exchanges[lastSession.exchanges.length - 1];
-    const lastTime = new Date(lastExchange.timestamp).getTime();
-    const now = Date.now();
-    
-    if (now - lastTime < SESSION_GAP_MS) {
-      return lastSession;
-    }
-  }
-  
-  return null;
-}
-
-async function storeMemory(callerId, userMessage, assistantMessage, detectedDriverId = null, detectedTripId = null) {
+async function storeMemory(callerId, userMessage, assistantMessage, driverId, tripId, existingMemory) {
   try {
-    const key = `memory:${callerId}`;
-    const existing = await redis.get(key);
-    let memory = existing ? JSON.parse(existing) : { driver_id: null, sessions: [] };
-    
-    if (memory.conversations && !memory.sessions) {
-      console.log("[MEMORY] Migrating old format to sessions");
-      memory.sessions = [{
-        id: "migrated_" + Date.now(),
-        started_at: memory.conversations[0]?.timestamp || new Date().toISOString(),
-        ended_at: null,
-        trip_id: memory.trip_id || null,
-        exchanges: memory.conversations
-      }];
-      delete memory.conversations;
-    }
-    if (!memory.sessions) memory.sessions = [];
-    
-    if (detectedDriverId && !memory.driver_id) {
-      memory.driver_id = detectedDriverId;
-      console.log("[MEMORY] Stored driver_id:", detectedDriverId);
-    }
-    
-    const now = new Date();
-    const timestamp = now.toISOString();
-    
-    let currentSession = getCurrentSession(memory);
-    
-    if (!currentSession) {
+    const now = Date.now();
+    var memory = existingMemory || { caller_id: callerId, driver_id: driverId, sessions: [], created_at: new Date().toISOString() };
+    if (driverId) memory.driver_id = driverId;
+
+    var currentSession;
+    const lastSession = memory.sessions[memory.sessions.length - 1];
+    if (!lastSession || now - lastSession.last_activity > CONFIG.SESSION_GAP_MS) {
       currentSession = {
-        id: `session_${Date.now()}`,
-        started_at: timestamp,
-        ended_at: null,
-        trip_id: detectedTripId || null,
-        exchanges: []
+        session_id: 'session_' + now,
+        started_at: new Date().toISOString(),
+        last_activity: now,
+        trip_ids: tripId ? [tripId] : [],
+        exchanges: [],
       };
       memory.sessions.push(currentSession);
-      console.log("[MEMORY] New session started:", currentSession.id);
+    } else {
+      currentSession = lastSession;
+      currentSession.last_activity = now;
+      if (tripId && !currentSession.trip_ids.includes(tripId)) currentSession.trip_ids.push(tripId);
     }
-    
-    if (detectedTripId) {
-      currentSession.trip_id = detectedTripId;
-    }
-    
+
     currentSession.exchanges.push({
-      timestamp,
+      timestamp: new Date().toISOString(),
       user: userMessage,
-      assistant: assistantMessage
+      assistant: assistantMessage,
     });
-    
-    const cutoff = Date.now() - MEMORY_TTL * 1000;
-    memory.sessions = memory.sessions.filter(s => {
-      const sessionTime = new Date(s.started_at).getTime();
-      return sessionTime > cutoff;
-    });
-    
-    await redis.setEx(key, MEMORY_TTL, JSON.stringify(memory));
-    
+
+    memory.updated_at = new Date().toISOString();
+    redis.set('memory:' + callerId, JSON.stringify(memory), 'EX', CONFIG.MEMORY_TTL).catch(function(err) { console.error('[MEMORY STORE ERR]', err.message); });
+    return memory;
   } catch (err) {
-    console.error("[MEMORY ERR]", err.message);
-  }
-}
-
-function buildMemoryMessage(memory) {
-  if (!memory?.sessions?.length) return null;
-  
-  let content = `\n\n[CALLER HISTORY]\n`;
-  
-  if (memory.driver_id) {
-    content += `Known Driver ID: ${memory.driver_id}\n`;
-  }
-  
-  const currentSession = memory.sessions[memory.sessions.length - 1];
-  if (currentSession?.trip_id) {
-    content += `Current Trip: ${currentSession.trip_id}\n`;
-  }
-  
-  content += `\n`;
-  
-  const recentSessions = memory.sessions.slice(-3);
-  
-  for (const session of recentSessions) {
-    const sessionDate = new Date(session.started_at).toLocaleDateString();
-    const sessionTime = new Date(session.started_at).toLocaleTimeString();
-    content += `--- Call on ${sessionDate} at ${sessionTime} ---\n`;
-    
-    if (session.trip_id) {
-      content += `Trip: ${session.trip_id}\n`;
-    }
-    
-    const recentExchanges = session.exchanges.slice(-5);
-    for (const ex of recentExchanges) {
-      content += `Caller: "${ex.user}"\nYou: "${ex.assistant}"\n\n`;
-    }
-  }
-  
-  return content;
-}
-
-// ============================================================================
-// EXTRACTION
-// ============================================================================
-
-async function extractMemoryWithAI(session, knownDriverId = null) {
-  if (!session?.exchanges?.length) return null;
-  
-  let conversationText = "";
-  
-  if (knownDriverId || session.trip_id) {
-    conversationText = "KNOWN INFORMATION:\n";
-    if (knownDriverId) conversationText += `Driver ID: ${knownDriverId}\n`;
-    if (session.trip_id) conversationText += `Trip ID: ${session.trip_id}\n`;
-    conversationText += "\n";
-  }
-  
-  for (const ex of session.exchanges) {
-    conversationText += `CALLER: ${ex.user}\nAGENT: ${ex.assistant}\n\n`;
-  }
-  
-  console.log("[EXTRACT] Analyzing session with", session.exchanges.length, "exchanges");
-  
-  try {
-    const response = await client.chat.completions.create({
-      model: "gpt-5.1",
-      messages: [
-        { role: "system", content: EXTRACTION_PROMPT },
-        { role: "user", content: conversationText }
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.3
-    });
-    
-    let result = JSON.parse(response.choices[0].message.content);
-    
-    if (knownDriverId && !result.driver_id) result.driver_id = knownDriverId;
-    if (session.trip_id && !result.trip_id) result.trip_id = session.trip_id;
-    
-    console.log("[EXTRACT] Result:", result.is_meaningful ? "MEANINGFUL" : "not meaningful", "-", result.reason);
-    return result;
-  } catch (err) {
-    console.error("[EXTRACT ERR]", err.message);
+    console.error('[MEMORY STORE ERR]', err.message);
     return null;
   }
 }
 
-async function createAirtableRecord(extraction, callerId, sessionId) {
-  if (!AIRTABLE_API_KEY) {
-    console.error("[AIRTABLE] No API key configured");
+async function loadTripData(driverId) {
+  if (!driverId || !redisTripData) return null;
+  try {
+    const data = await redisTripData.get('driver_trip:' + driverId);
+    return data ? JSON.parse(data) : null;
+  } catch (err) {
+    console.error('[TRIP DATA ERR]', err.message);
     return null;
   }
-  
-  try {
-    const fields = {
-      "Content": extraction.summary,
-      "Timestamp": new Date().toISOString(),
-      "Status": "open",
-      "Interaction Type": "phone_call",
-      "Source System": "11labs"
-    };
-    
-    if (extraction.driver_id) fields["Driver ID"] = extraction.driver_id;
-    if (extraction.truck_id) fields["Truck ID"] = extraction.truck_id;
-    if (extraction.trailer_id) fields["Trailer ID"] = extraction.trailer_id;
-    if (extraction.trip_id) fields["Trip ID"] = extraction.trip_id;
-    if (extraction.customer_id) fields["Customer ID"] = extraction.customer_id;
-    if (extraction.department) fields["Department"] = extraction.department;
-    if (extraction.category) fields["Category"] = extraction.category;
-    if (extraction.severity) fields["Severity"] = extraction.severity.toLowerCase();
-    
-    const response = await axios.post(
-      `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_TABLE}`,
-      { fields },
-      {
-        headers: {
-          'Authorization': `Bearer ${AIRTABLE_API_KEY}`,
-          'Content-Type': 'application/json'
-        }
+}
+
+// ============================================================================
+// CONTEXT FORMATTING
+// ============================================================================
+function formatTripContext(t) {
+  if (!t) return '';
+  const origin = t.pickupCity || t.shipperName || 'pickup';
+  const destination = t.deliveryCity || t.destinationName || 'delivery';
+  var trailerStatus = 'OK';
+  if (t.trailerCheck === '🔴') trailerStatus = '⚠️ PROBLEM';
+  else if (t.trailerCheck === '❓') trailerStatus = 'Unknown';
+  const fuel = t.fuelPercent ? String(t.fuelPercent).replace(/\n/g, '').trim() : '?';
+  const miles = t.milesLeft ? String(t.milesLeft).replace(/\n/g, '').trim() : '?';
+
+  return '[CURRENT TRIP DATA]\n' +
+    'Route: ' + origin + ' → ' + destination + '\n' +
+    'Status: ' + (t.status || 'unknown') + '\n' +
+    'Location: ' + (t.location || 'unknown') + ' | Speed: ' + (t.currentSpeed || 0) + 'mph | Miles Left: ' + miles + '\n' +
+    'Truck: ' + (t.truckId || '?') + ' | Fuel: ' + fuel + '% | Trailer: ' + (t.trailerCheck ? trailerStatus : '?') + '\n' +
+    'Dispatcher: ' + (t.dispatcher || 'dispatch') + '\n' +
+    'ETA: ' + (t.etaBuffer || t.onTimeStatus || t.aiEta || 'unknown') + '\n' +
+    'Delivery: ' + (t.deliveryEarliest || '?') + ' to ' + (t.deliveryLatest || '?') + '\n' +
+    'Reefer: Set ' + (t.tempSetPoint || '?') + '°F | Mode: ' + (t.reeferMode || '?') + '\n' +
+    'Customer: ' + (t.customer || '?') + '\n' +
+    'Loaded Miles: ' + (t.loadedMiles || '?');
+}
+
+function formatViolationContext(ctx) {
+  if (!ctx || !ctx.violations || !ctx.violations.length) return '';
+  var out = '\n[CALL PURPOSE: ' + (ctx.callType ? ctx.callType.toUpperCase() : 'VIOLATION CALL') + ']\n';
+  out += 'Driver: ' + (ctx.driverName || ctx.driverId) + '\n\nISSUES TO ADDRESS:\n';
+  for (var i = 0; i < ctx.violations.length; i++) {
+    const v = ctx.violations[i];
+    out += (v.type === 'VIOLATION' ? '🔴' : '🟡') + ' ' + v.type + ': ' + v.description + '\n';
+  }
+  if (ctx.customRules) out += '\nSPECIAL INSTRUCTIONS: ' + ctx.customRules + '\n';
+  return out;
+}
+
+function buildContext(memory, vectorResults, tripData, driverContext) {
+  var ctx = '';
+  if (driverContext && driverContext.violations && driverContext.violations.length) ctx += formatViolationContext(driverContext);
+  if (tripData) ctx += formatTripContext(tripData) + '\n\n';
+  if (memory && memory.sessions && memory.sessions.length > 0) {
+    ctx += '[CALLER MEMORY]\nDriver ID: ' + (memory.driver_id || 'Unknown') + '\n';
+    const recentSessions = memory.sessions.slice(-2);
+    for (var i = 0; i < recentSessions.length; i++) {
+      const s = recentSessions[i];
+      const recentExchanges = s.exchanges.slice(-3);
+      for (var j = 0; j < recentExchanges.length; j++) {
+        const ex = recentExchanges[j];
+        ctx += 'Driver: ' + ex.user.substring(0, 100) + '\nYou: ' + ex.assistant.substring(0, 100) + '\n';
       }
-    );
-    
-    console.log("[AIRTABLE] Created record:", response.data.id, extraction.trip_id ? `(Trip: ${extraction.trip_id})` : "");
-    
-    broadcastToFrontend({
-      type: 'memory_created',
-      caller_id: callerId,
-      session_id: sessionId,
-      record_id: response.data.id,
-      driver_id: extraction.driver_id,
-      trip_id: extraction.trip_id,
-      summary: extraction.summary,
-      timestamp: new Date().toISOString()
-    });
-    
-    return response.data;
-  } catch (err) {
-    console.error("[AIRTABLE ERR]", err.response?.data || err.message);
-    return null;
+    }
+    ctx += '\n';
   }
-}
-
-async function handleCallCompletion(callerId, reason = 'ending_detected') {
-  console.log("[CALL COMPLETE]", callerId, `(${reason})`);
-  
-  if (inactivityTimers.has(callerId)) {
-    clearTimeout(inactivityTimers.get(callerId));
-    inactivityTimers.delete(callerId);
-  }
-  
-  const memory = await getMemory(callerId);
-  
-  if (!memory?.sessions?.length) {
-    console.log("[CALL COMPLETE] No sessions found");
-    return;
-  }
-  
-  const currentSession = memory.sessions[memory.sessions.length - 1];
-  
-  if (!currentSession?.exchanges?.length) {
-    console.log("[CALL COMPLETE] No exchanges in current session");
-    return;
-  }
-  
-  if (currentSession.exchanges.length < 2) {
-    console.log("[CALL COMPLETE] Session too short, skipping");
-    return;
-  }
-  
-  if (currentSession.ended_at) {
-    console.log("[CALL COMPLETE] Session already extracted");
-    return;
-  }
-  
-  currentSession.ended_at = new Date().toISOString();
-  await redis.setEx(`memory:${callerId}`, MEMORY_TTL, JSON.stringify(memory));
-  
-  console.log("[CALL COMPLETE] Session:", currentSession.id, "with", currentSession.exchanges.length, "exchanges");
-  
-  broadcastToFrontend({
-    type: 'call_ended',
-    caller_id: callerId,
-    session_id: currentSession.id,
-    exchanges: currentSession.exchanges.length,
-    driver_id: memory.driver_id,
-    trip_id: currentSession.trip_id,
-    reason: reason,
-    timestamp: new Date().toISOString()
-  });
-  
-  const extraction = await extractMemoryWithAI(currentSession, memory.driver_id);
-  
-  if (!extraction) return;
-  
-  if (extraction.is_meaningful) {
-    console.log("[CALL COMPLETE] Creating memory record");
-    await createAirtableRecord(extraction, callerId, currentSession.id);
-  } else {
-    console.log("[CALL COMPLETE] Not meaningful:", extraction.reason);
-    broadcastToFrontend({
-      type: 'memory_skipped',
-      caller_id: callerId,
-      session_id: currentSession.id,
-      reason: extraction.reason,
-      timestamp: new Date().toISOString()
-    });
-  }
-  
-  pendingCompletions.delete(callerId);
-}
-
-function scheduleCallCompletion(callerId, reason = 'ending_detected') {
-  if (pendingCompletions.has(callerId)) clearTimeout(pendingCompletions.get(callerId));
-  const timeout = setTimeout(() => handleCallCompletion(callerId, reason), COMPLETION_DELAY_MS);
-  pendingCompletions.set(callerId, timeout);
-}
-
-function cancelCallCompletion(callerId) {
-  if (pendingCompletions.has(callerId)) {
-    clearTimeout(pendingCompletions.get(callerId));
-    pendingCompletions.delete(callerId);
-  }
-}
-
-function resetInactivityTimer(callerId) {
-  if (inactivityTimers.has(callerId)) {
-    clearTimeout(inactivityTimers.get(callerId));
-  }
-  const timer = setTimeout(() => {
-    console.log("[INACTIVITY] 2 min timeout for", callerId);
-    scheduleCallCompletion(callerId, 'inactivity_timeout');
-  }, INACTIVITY_TIMEOUT_MS);
-  inactivityTimers.set(callerId, timer);
-}
-
-// ============================================================================
-// WEBSOCKET & FRONTEND
-// ============================================================================
-
-wss.on('connection', (ws) => {
-  const clientId = Date.now();
-  console.log('[FRONTEND] Connected:', clientId);
-  frontendClients.set(clientId, ws);
-  
-  ws.on('close', () => {
-    console.log('[FRONTEND] Disconnected:', clientId);
-    frontendClients.delete(clientId);
-  });
-  
-  ws.send(JSON.stringify({
-    type: 'connected',
-    message: 'AGY Bridge v5.7 - Enhanced Extraction',
-    timestamp: new Date().toISOString()
-  }));
-});
-
-function broadcastToFrontend(data) {
-  const message = JSON.stringify(data);
-  frontendClients.forEach((client, id) => {
-    if (client.readyState === 1) client.send(message);
-    else frontendClients.delete(id);
-  });
+  if (vectorResults) ctx += '[KNOWLEDGE BASE]\n' + vectorResults + '\n\n';
+  ctx += '[RULES] Use route names not trip numbers. Use dispatcher name. Ask "Anything else?" after logging. Only "Drive safe" after driver says bye.\n';
+  return ctx;
 }
 
 // ============================================================================
 // VECTOR SEARCH
 // ============================================================================
-
-function detectEntities(messages) {
-  const recentText = messages?.slice(-5).map(m => m.content || "").join(" ") || "";
-  const lowerText = recentText.toLowerCase();
-  
-  const entities = { driver_id: null, truck_id: null, trailer_id: null, trip_id: null, department: null };
-  
-  const driverMatch = recentText.match(/\b(\d{3,4}[A-Z][a-z]+)\b/);
-  if (driverMatch) entities.driver_id = driverMatch[1];
-  
-  const truckMatch = recentText.match(/truck\s*(?:number|#|id)?\s*[-:]?\s*(\d{5,6})\b/i);
-  if (truckMatch) entities.truck_id = truckMatch[1];
-  
-  const trailerMatch = recentText.match(/(?:trailer|TRL)[-\s]?(\d{3,5})/i);
-  if (trailerMatch) entities.trailer_id = `TRL-${trailerMatch[1]}`;
-  
-  entities.trip_id = detectTripIdFromText(recentText);
-  
-  if (lowerText.includes('safety') || lowerText.includes('accident')) entities.department = 'safety';
-  else if (lowerText.includes('maintenance') || lowerText.includes('repair')) entities.department = 'maintenance';
-  else if (lowerText.includes('dispatch') || lowerText.includes('delivery')) entities.department = 'dispatch';
-  
-  return entities;
-}
-
-function buildAttributeFilter(entities) {
-  const filters = [];
-  if (entities.driver_id) filters.push({ type: "eq", key: "driver_id", value: entities.driver_id });
-  if (entities.truck_id) filters.push({ type: "eq", key: "truck_id", value: entities.truck_id });
-  if (entities.trailer_id) filters.push({ type: "eq", key: "trailer_id", value: entities.trailer_id });
-  if (entities.trip_id) filters.push({ type: "eq", key: "trip_id", value: entities.trip_id });
-  
-  if (filters.length === 0) return null;
-  if (filters.length === 1) return filters[0];
-  return { type: "and", filters };
-}
-
-async function searchVectorStore(callerId, driverId, messages, tripId = null) {
-  const searchKey = `vectorsearch:${callerId}`;
-  if (await redis.get(searchKey)) return null;
-  await redis.setEx(searchKey, 30, "in_progress");
-  
-  const entities = detectEntities(messages);
-  if (!entities.driver_id && driverId) entities.driver_id = driverId;
-  if (!entities.trip_id && tripId) entities.trip_id = tripId;
-  
-  const userMessages = messages?.filter(m => m.role === "user") || [];
-  const query = userMessages.slice(-2).map(m => m.content).join(" ");
-  const attributeFilter = buildAttributeFilter(entities);
-  
-  console.log("[BACKGROUND SEARCH] driver:", entities.driver_id || driverId, "trip:", entities.trip_id || tripId || "none");
-  
+async function searchVectorStore(query, driverId) {
+  if (!ASSISTANT_ID || !query) return null;
   try {
-    const body = { query, max_num_results: 10 };
-    if (attributeFilter) body.filters = attributeFilter;
-    
-    const response = await axios.post(
-      `https://api.openai.com/v1/vector_stores/${VECTOR_STORE_ID}/search`,
-      body,
-      {
-        headers: {
-          'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-          'Content-Type': 'application/json',
-          'OpenAI-Beta': 'assistants=v2'
-        }
-      }
-    );
-    
-    const results = response.data;
-    
-    if (results.data?.length > 0) {
-      let contextText = "";
-      for (const result of results.data) {
-        const attrs = result.attributes || {};
-        contextText += `\n--- ${result.filename} (${(result.score*100).toFixed(0)}%) ---\n`;
-        if (attrs.driver_id) contextText += `Driver: ${attrs.driver_id} | `;
-        if (attrs.truck_id) contextText += `Truck: ${attrs.truck_id} | `;
-        if (attrs.trip_id) contextText += `Trip: ${attrs.trip_id}`;
-        contextText += `\n`;
-        if (result.content?.[0]?.text) contextText += result.content[0].text + "\n";
-      }
-      await redis.setEx(`vectorcontext:${callerId}`, 600, contextText);
-      console.log("[VECTOR CONTEXT READY]", contextText.length, "chars,", results.data.length, "results");
+    const cacheKey = 'vector_cache:' + (driverId || '') + ':' + query.substring(0, 50);
+    const cached = await redis.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+
+    const thread = await openai.beta.threads.create();
+    await openai.beta.threads.messages.create(thread.id, { role: 'user', content: 'Search driver ' + driverId + ': ' + query });
+    const run = await openai.beta.threads.runs.create(thread.id, { assistant_id: ASSISTANT_ID });
+
+    var runStatus = run;
+    const startTime = Date.now();
+    while (runStatus.status !== 'completed' && runStatus.status !== 'failed') {
+      if (Date.now() - startTime > CONFIG.VECTOR_TIMEOUT_MS) return null;
+      await new Promise(function(r) { setTimeout(r, 300); });
+      runStatus = await openai.beta.threads.runs.retrieve(thread.id, run.id);
     }
-    
-    await redis.del(searchKey);
+    if (runStatus.status === 'failed') return null;
+
+    const messages = await openai.beta.threads.messages.list(thread.id);
+    var result = null;
+    for (var i = 0; i < messages.data.length; i++) {
+      if (messages.data[i].role === 'assistant' && messages.data[i].content && messages.data[i].content[0]) {
+        result = messages.data[i].content[0].text.value;
+        break;
+      }
+    }
+    if (result) redis.set(cacheKey, JSON.stringify(result), 'EX', CONFIG.VECTOR_CACHE_TTL).catch(function() {});
+    return result;
   } catch (err) {
-    console.error("[SEARCH ERR]", err.response?.data || err.message);
-    await redis.del(searchKey);
+    console.error('[VECTOR ERR]', err.message);
+    return null;
   }
 }
 
-async function getVectorContext(callerId) {
-  const ctx = await redis.get(`vectorcontext:${callerId}`);
-  return ctx ? `\n\n[DATABASE RECORDS]\n${ctx}\n[END RECORDS]\n` : "";
-}
-
-function getCallerId(req, body) {
-  if (body.extra_body?.caller_id) return body.extra_body.caller_id;
-  if (body.extra_body?.phone_number) return `phone:${body.extra_body.phone_number}`;
-  return `ip:${req.ip || req.headers["x-forwarded-for"] || "unknown"}`;
-}
-
-function detectDriverId(messages) {
-  for (const msg of messages?.slice(-3) || []) {
-    if (msg.role === "user") {
-      const match = msg.content?.match(/\b(\d{3,4}[A-Za-z]+)\b/);
-      if (match) return match[1];
+// ============================================================================
+// MEMORY EXTRACTION & AIRTABLE
+// ============================================================================
+async function extractMemories(exchanges) {
+  try {
+    var text = '';
+    for (var i = 0; i < exchanges.length; i++) {
+      text += 'Driver: ' + exchanges[i].user + '\nAgent: ' + exchanges[i].assistant + '\n\n';
     }
+
+    const response = await openai.chat.completions.create({
+      model: CONFIG.EXTRACTION_MODEL,
+      messages: [
+        { role: 'system', content: EXTRACTION_PROMPT },
+        { role: 'user', content: text },
+      ],
+      response_format: { type: 'json_object' },
+    });
+    const result = JSON.parse(response.choices[0].message.content);
+    console.log('[EXTRACT] meaningful=' + result.is_meaningful + ' category=' + result.category + ' severity=' + result.severity);
+    
+    // Broadcast extraction result
+    broadcast('extract', {
+      meaningful: result.is_meaningful,
+      category: result.category,
+      severity: result.severity,
+      driver_id: result.driver_id,
+      trip_id: result.trip_id,
+      reason: result.reason
+    });
+    
+    return result;
+  } catch (err) {
+    console.error('[EXTRACT ERR]', err.message);
+    broadcast('error', { message: 'Extraction failed: ' + err.message });
+    return null;
   }
-  return TEST_DRIVER_ID;
+}
+
+async function saveToAirtable(extraction, memory) {
+  if (!extraction || !extraction.is_meaningful) {
+    console.log('[AIRTABLE] Skipped - not meaningful');
+    broadcast('airtable_skip', { reason: 'not meaningful' });
+    return null;
+  }
+
+  try {
+    const session = memory.sessions[memory.sessions.length - 1];
+    var text = '';
+    for (var i = 0; i < session.exchanges.length; i++) {
+      text += 'Driver: ' + session.exchanges[i].user + '\nAgent: ' + session.exchanges[i].assistant + '\n\n';
+    }
+
+    const record = {
+      'Driver ID': extraction.driver_id || memory.driver_id || '',
+      'Trip ID': extraction.trip_id || (session.trip_ids && session.trip_ids[0]) || '',
+      'Content': extraction.summary || '',
+      'Category': extraction.category || '',
+      'Severity': (extraction.severity || 'info').toLowerCase(),
+      'Department': extraction.department || '',
+      'Status': 'open',
+      'Timestamp': new Date().toISOString(),
+      'Interaction Type': 'phone_call',
+      'Source System': '11labs'
+    };
+
+    if (extraction.truck_id) record['Truck ID'] = extraction.truck_id;
+    if (extraction.trailer_id) record['Trailer ID'] = extraction.trailer_id;
+    if (extraction.customer_id) record['Customer ID'] = extraction.customer_id;
+
+    const created = await memoryTable.create(record);
+    console.log('[AIRTABLE] Record created: ' + extraction.category + ' / ' + extraction.severity);
+    
+    // Broadcast memory creation
+    broadcast('memory_created', {
+      record_id: created.id,
+      driver_id: extraction.driver_id || memory.driver_id,
+      trip_id: extraction.trip_id,
+      category: extraction.category,
+      severity: extraction.severity,
+      summary: extraction.summary
+    });
+    
+    return true;
+  } catch (err) {
+    console.error('[AIRTABLE ERR]', err.message);
+    broadcast('error', { message: 'Airtable save failed: ' + err.message });
+    return null;
+  }
+}
+
+// ============================================================================
+// CALL COMPLETION HANDLING
+// ============================================================================
+const inactivityTimers = new Map();
+const activeCalls = new Map();
+
+async function handleCallCompletion(callerId, reason) {
+  console.log('[CALL COMPLETE] ' + callerId + ' - ' + reason);
+  
+  // Broadcast call ended
+  broadcast('call_complete', {
+    caller_id: callerId,
+    reason: reason
+  });
+
+  if (inactivityTimers.has(callerId)) {
+    clearTimeout(inactivityTimers.get(callerId));
+    inactivityTimers.delete(callerId);
+  }
+  
+  activeCalls.delete(callerId);
+
+  const memory = await loadMemory(callerId);
+  if (!memory || !memory.sessions || !memory.sessions.length) {
+    console.log('[CALL COMPLETE] No memory found');
+    return;
+  }
+
+  const session = memory.sessions[memory.sessions.length - 1];
+  if (!session.exchanges || session.exchanges.length < CONFIG.MIN_EXCHANGES_FOR_EXTRACTION) {
+    console.log('[CALL COMPLETE] Not enough exchanges (' + (session.exchanges ? session.exchanges.length : 0) + ')');
+    return;
+  }
+
+  const extraction = await extractMemories(session.exchanges);
+  if (extraction && extraction.is_meaningful) {
+    await saveToAirtable(extraction, memory);
+  }
+}
+
+function resetInactivityTimer(callerId) {
+  if (inactivityTimers.has(callerId)) clearTimeout(inactivityTimers.get(callerId));
+  inactivityTimers.set(callerId, setTimeout(function() { handleCallCompletion(callerId, 'inactivity'); }, CONFIG.INACTIVITY_TIMEOUT_MS));
 }
 
 // ============================================================================
 // ROUTES
 // ============================================================================
+app.post('/chat/completions', async function(req, res) {
+  const messages = req.body.messages;
+  const stream = req.body.stream;
+  const start = Date.now();
+  const callerId = getCallerId(req, req.body);
+  const driverContext = extractDriverContext(req.body);
 
-app.get("/", (req, res) => res.send("AGY Bridge v5.7 - Enhanced Extraction"));
+  try {
+    const t0 = Date.now();
+    const memory = await loadMemory(callerId);
+    const driverId = getDriverId(req.body, memory);
+    const tripData = driverId ? await loadTripData(driverId) : null;
+    const redisTime = Date.now() - t0;
 
-app.get("/health", (req, res) => {
-  res.json({
-    status: "ok",
-    version: "5.7.0",
-    features: ["session_memory", "enhanced_extraction", "inactivity_timeout", "extended_triggers", "severity_guide"],
-    vector_store: VECTOR_STORE_ID,
-    airtable_configured: !!AIRTABLE_API_KEY,
-    session_gap_minutes: SESSION_GAP_MS / 60000,
-    inactivity_timeout_minutes: INACTIVITY_TIMEOUT_MS / 60000,
-    memory_ttl_days: MEMORY_TTL / 86400,
-    frontendClients: frontendClients.size,
-    pendingCompletions: pendingCompletions.size,
-    activeInactivityTimers: inactivityTimers.size,
-    timestamp: new Date().toISOString()
+    var userMsg = '';
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        userMsg = messages[i].content || '';
+        break;
+      }
+    }
+    
+    var tripId = detectTripId(messages);
+    if (!tripId && memory && memory.sessions && memory.sessions.length > 0) {
+      const lastSession = memory.sessions[memory.sessions.length - 1];
+      if (lastSession.trip_ids && lastSession.trip_ids.length > 0) {
+        tripId = lastSession.trip_ids[lastSession.trip_ids.length - 1];
+      }
+    }
+
+    console.log('[REQ] ' + userMsg.substring(0, 40) + ' ' + (driverId ? '✓' + driverId : '') + ' [redis:' + redisTime + 'ms]');
+    
+    // Broadcast request
+    broadcast('request', {
+      caller_id: callerId,
+      driver_id: driverId,
+      message: userMsg.substring(0, 100),
+      redis_ms: redisTime
+    });
+    
+    // Track active call
+    activeCalls.set(callerId, { driver_id: driverId, started: Date.now() });
+
+    const shouldSearchVector = needsVectorSearch(userMsg);
+    const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
+
+    const context = buildContext(memory, vectorResults, tripData, driverContext);
+    const gptMessages = messages.slice();
+    var sysIdx = -1;
+    for (var i = 0; i < gptMessages.length; i++) {
+      if (gptMessages[i].role === 'system') {
+        sysIdx = i;
+        break;
+      }
+    }
+    if (sysIdx >= 0) {
+      gptMessages[sysIdx].content += '\n\n' + context;
+    } else if (context) {
+      gptMessages.unshift({ role: 'system', content: context });
+    }
+
+    resetInactivityTimer(callerId);
+    const t2 = Date.now();
+
+    if (stream) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.flushHeaders();
+
+      const response = await openai.chat.completions.create({ model: CONFIG.CHAT_MODEL, messages: gptMessages, stream: true });
+      var fullResp = '';
+      var firstChunk = true;
+
+      for await (const chunk of response) {
+        if (firstChunk) {
+          console.log('[LLM FIRST] ' + (Date.now() - t2) + 'ms');
+          firstChunk = false;
+        }
+        const content = chunk.choices[0] && chunk.choices[0].delta && chunk.choices[0].delta.content ? chunk.choices[0].delta.content : '';
+        fullResp += content;
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: content } }] }) + '\n\n');
+      }
+
+      res.write('data: [DONE]\n\n');
+      res.end();
+      
+      const totalTime = Date.now() - start;
+      storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
+      
+      // Broadcast response
+      broadcast('response', {
+        caller_id: callerId,
+        driver_id: driverId,
+        latency_ms: totalTime
+      });
+      
+      if (isUserEnding(userMsg)) setTimeout(function() { handleCallCompletion(callerId, 'user_ended'); }, CONFIG.COMPLETION_DELAY_MS);
+      console.log('[DONE] ' + totalTime + 'ms');
+    } else {
+      const response = await openai.chat.completions.create({ model: CONFIG.CHAT_MODEL, messages: gptMessages });
+      console.log('[LLM] ' + (Date.now() - t2) + 'ms');
+      const assistantMsg = response.choices[0].message.content;
+      storeMemory(callerId, userMsg, assistantMsg, driverId, tripId, memory);
+      
+      const totalTime = Date.now() - start;
+      
+      // Broadcast response
+      broadcast('response', {
+        caller_id: callerId,
+        driver_id: driverId,
+        latency_ms: totalTime
+      });
+      
+      if (isUserEnding(userMsg)) setTimeout(function() { handleCallCompletion(callerId, 'user_ended'); }, CONFIG.COMPLETION_DELAY_MS);
+      console.log('[DONE] ' + totalTime + 'ms');
+      res.json({ id: response.id, object: response.object, created: response.created, model: CONFIG.CHAT_MODEL, choices: response.choices, usage: response.usage });
+    }
+  } catch (err) {
+    console.error('[CHAT ERR]', err.message);
+    broadcast('error', { caller_id: callerId, message: err.message });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/call/end', async function(req, res) {
+  await handleCallCompletion(getCallerId(req, req.body), 'webhook');
+  res.json({ success: true });
+});
+
+app.get('/health', async function(req, res) {
+  var r1 = '?';
+  var r2 = '?';
+  try { await redis.ping(); r1 = 'ok'; } catch (e) { r1 = 'err'; }
+  try { if (redisTripData) { await redisTripData.ping(); r2 = 'ok'; } else { r2 = 'n/a'; } } catch (e) { r2 = 'err'; }
+  res.json({ 
+    status: 'healthy', 
+    version: VERSION, 
+    redis: { memory: r1, trip: r2 },
+    websocket_clients: frontendClients.size,
+    active_calls: activeCalls.size
   });
 });
 
-app.post("/debug/search", async (req, res) => {
-  const { query, driver_id, trip_id } = req.body;
-  try {
-    const body = { query: query || "records", max_num_results: 10 };
-    const filters = [];
-    if (driver_id) filters.push({ type: "eq", key: "driver_id", value: driver_id });
-    if (trip_id) filters.push({ type: "eq", key: "trip_id", value: trip_id });
-    if (filters.length === 1) body.filters = filters[0];
-    else if (filters.length > 1) body.filters = { type: "and", filters };
-    
-    const response = await axios.post(
-      `https://api.openai.com/v1/vector_stores/${VECTOR_STORE_ID}/search`,
-      body,
-      {
-        headers: {
-          'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-          'Content-Type': 'application/json',
-          'OpenAI-Beta': 'assistants=v2'
-        }
-      }
-    );
-    
-    res.json({ results_count: response.data.data?.length || 0, results: response.data.data });
-  } catch (err) {
-    res.status(500).json({ error: err.response?.data || err.message });
-  }
+app.get('/', function(req, res) {
+  res.json({ service: 'AGY Voice Bridge', version: VERSION, websocket: '/stream' });
 });
 
-app.post("/debug/extract", async (req, res) => {
-  const { caller_id } = req.body;
-  if (!caller_id) return res.status(400).json({ error: "caller_id required" });
-  try {
-    await handleCallCompletion(caller_id, 'manual');
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.get('/debug/memory/:id', async function(req, res) {
+  const mem = await loadMemory(req.params.id);
+  res.json(mem || { error: 'none' });
 });
 
-app.post("/debug/memory", async (req, res) => {
-  const { caller_id } = req.body;
-  if (!caller_id) return res.status(400).json({ error: "caller_id required" });
-  try {
-    const memory = await getMemory(caller_id);
-    res.json({ 
-      caller_id, 
-      driver_id: memory?.driver_id,
-      session_count: memory?.sessions?.length || 0,
-      sessions: memory?.sessions?.map(s => ({
-        id: s.id,
-        started_at: s.started_at,
-        ended_at: s.ended_at,
-        trip_id: s.trip_id,
-        exchange_count: s.exchanges?.length || 0
-      }))
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.get('/debug/trip/:id', async function(req, res) {
+  const trip = await loadTripData(req.params.id);
+  res.json(trip || { error: 'none' });
+});
+
+app.get('/debug/active', function(req, res) {
+  const calls = [];
+  activeCalls.forEach(function(v, k) {
+    calls.push({ caller_id: k, driver_id: v.driver_id, duration_ms: Date.now() - v.started });
+  });
+  res.json({ active_calls: calls, websocket_clients: frontendClients.size });
 });
 
 // ============================================================================
-// MAIN CHAT ENDPOINT
+// START SERVER
 // ============================================================================
-
-app.post("/chat/completions", async (req, res) => {
-  const { messages, stream } = req.body;
-  const start = Date.now();
-  const callerId = getCallerId(req, req.body);
-  
-  cancelCallCompletion(callerId);
-  resetInactivityTimer(callerId);
-  
-  const memory = await getMemory(callerId);
-  const memoryContent = buildMemoryMessage(memory);
-  
-  let knownDriverId = memory?.driver_id || null;
-  let knownTripId = null;
-  
-  if (memory?.sessions?.length) {
-    const currentSession = memory.sessions[memory.sessions.length - 1];
-    knownTripId = currentSession?.trip_id || null;
-  }
-  
-  const userMessages = messages?.filter(m => m.role === "user") || [];
-  if (userMessages.length === 2) {
-    const driverId = knownDriverId || detectDriverId(messages);
-    console.log("[TRIGGER SEARCH]", driverId, knownTripId ? `trip: ${knownTripId}` : "");
-    searchVectorStore(callerId, driverId, messages, knownTripId);
-  }
-  
-  const vectorContext = await getVectorContext(callerId);
-  
-  let finalMessages = [];
-  for (const msg of messages || []) {
-    if (msg.role === "system") {
-      finalMessages.push({ role: "system", content: msg.content + (memoryContent || "") + vectorContext });
-    } else {
-      finalMessages.push(msg);
-    }
-  }
-  
-  if (!finalMessages.some(m => m.role === "system")) {
-    finalMessages.unshift({ role: "system", content: `You are AGY Logistics assistant.${memoryContent || ""}${vectorContext}` });
-  }
-  
-  const userMessage = userMessages[userMessages.length - 1]?.content || "";
-  let logInfo = userMessage.substring(0, 40);
-  if (vectorContext) logInfo += " ✓CTX";
-  if (knownDriverId) logInfo += ` ✓DRV:${knownDriverId}`;
-  if (knownTripId) logInfo += ` ✓TRIP:${knownTripId}`;
-  console.log("[REQ]", logInfo);
-  
-  broadcastToFrontend({ type: 'user_message', caller_id: callerId, message: userMessage, driver_id: knownDriverId, trip_id: knownTripId, timestamp: new Date().toISOString() });
-
-  try {
-    if (stream) {
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.flushHeaders();
-
-      const completion = await client.chat.completions.create({ model: "gpt-5.1", messages: finalMessages, stream: true });
-
-      let fullResponse = "";
-      for await (const chunk of completion) {
-        res.write("data: " + JSON.stringify(chunk) + "\n\n");
-        fullResponse += chunk.choices[0]?.delta?.content || "";
-      }
-      res.write("data: [DONE]\n\n");
-      
-      broadcastToFrontend({ type: 'agent_response', caller_id: callerId, message: fullResponse, latency_ms: Date.now() - start, timestamp: new Date().toISOString() });
-      
-      const detectedDriver = detectDriverIdFromText(userMessage) || detectDriverIdFromText(fullResponse) || knownDriverId;
-      const detectedTrip = detectTripIdFromText(userMessage) || detectTripIdFromText(fullResponse) || knownTripId;
-      
-      await storeMemory(callerId, userMessage, fullResponse, detectedDriver, detectedTrip);
-      
-      const endingCheck = detectCallEnding(userMessage, fullResponse);
-      if (endingCheck.ending) {
-        console.log("[ENDING DETECTED]", endingCheck.confidence);
-        scheduleCallCompletion(callerId, 'ending_detected');
-      }
-      
-      console.log("[DONE]", Date.now() - start, "ms");
-      res.end();
-      return;
-    }
-
-    const completion = await client.chat.completions.create({ model: "gpt-5.1", messages: finalMessages });
-    const assistantMessage = completion.choices[0]?.message?.content || "";
-    
-    broadcastToFrontend({ type: 'agent_response', caller_id: callerId, message: assistantMessage, latency_ms: Date.now() - start, timestamp: new Date().toISOString() });
-    
-    const detectedDriver = detectDriverIdFromText(userMessage) || detectDriverIdFromText(assistantMessage) || knownDriverId;
-    const detectedTrip = detectTripIdFromText(userMessage) || detectTripIdFromText(assistantMessage) || knownTripId;
-    
-    await storeMemory(callerId, userMessage, assistantMessage, detectedDriver, detectedTrip);
-    
-    const endingCheck = detectCallEnding(userMessage, assistantMessage);
-    if (endingCheck.ending) {
-      console.log("[ENDING DETECTED]", endingCheck.confidence);
-      scheduleCallCompletion(callerId, 'ending_detected');
-    }
-    
-    console.log("[DONE]", Date.now() - start, "ms");
-    res.json(completion);
-  } catch (err) {
-    console.error("[ERR]", err.message);
-    broadcastToFrontend({ type: 'error', caller_id: callerId, error: err.message, timestamp: new Date().toISOString() });
-    res.status(500).json({ error: err.message });
-  }
-});
-
 const PORT = process.env.PORT || 8080;
-server.listen(PORT, () => {
-  console.log(`AGY Bridge v5.7 on port ${PORT}`);
-  console.log(`Session gap: ${SESSION_GAP_MS / 60000} minutes`);
-  console.log(`Inactivity timeout: ${INACTIVITY_TIMEOUT_MS / 60000} minutes`);
-  console.log(`Memory TTL: ${MEMORY_TTL / 86400} days`);
+server.listen(PORT, function() {
+  console.log(VERSION_NAME + ' running on ' + PORT);
+  console.log('WebSocket endpoint: ws://localhost:' + PORT + '/stream');
 });
+
+module.exports = app;
+
