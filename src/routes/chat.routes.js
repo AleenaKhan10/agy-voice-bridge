@@ -20,6 +20,8 @@ const {
   handleCallCompletion,
   resetInactivityTimer,
   scheduleCallCompletion,
+  broadcast,
+  trackCall,
 } = require('../services');
 
 const router = express.Router();
@@ -28,38 +30,62 @@ const router = express.Router();
  * POST /chat/completions
  * OpenAI-compatible chat completions endpoint
  */
-router.post('/chat/completions', async (req, res) => {
-  const { messages, stream } = req.body;
+router.post('/chat/completions', async function (req, res) {
+  const messages = req.body.messages;
+  const stream = req.body.stream;
   const start = Date.now();
   const callerId = getCallerId(req, req.body);
   const driverContext = extractDriverContext(req.body);
 
   try {
-    // Load memory and trip data
     const t0 = Date.now();
-    const memoryPromise = loadMemory(callerId);
-    const driverIdFromContext = driverContext?.driverId;
-
-    const memory = await memoryPromise;
-    const driverId = driverIdFromContext || memory?.driver_id;
-
+    const memory = await loadMemory(callerId);
+    const driverIdFromContext = driverContext ? driverContext.driverId : null;
+    const driverId = driverIdFromContext || (memory ? memory.driver_id : null);
     const tripData = driverId ? await loadTripData(driverId) : null;
-    const t1 = Date.now();
+    const redisTime = Date.now() - t0;
 
-    const userMsg = messages?.filter((m) => m.role === 'user').slice(-1)[0]?.content || '';
-    const tripId = detectTripId(messages) || memory?.sessions?.slice(-1)[0]?.trip_ids?.slice(-1)[0];
+    let userMsg = '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        userMsg = messages[i].content || '';
+        break;
+      }
+    }
 
-    console.log(`[REQ] ${userMsg.substring(0, 40)} ${driverId ? '✓' + driverId : ''} [redis:${t1 - t0}ms]`);
+    let tripId = detectTripId(messages);
+    if (!tripId && memory && memory.sessions && memory.sessions.length > 0) {
+      const lastSession = memory.sessions[memory.sessions.length - 1];
+      if (lastSession.trip_ids && lastSession.trip_ids.length > 0) {
+        tripId = lastSession.trip_ids[lastSession.trip_ids.length - 1];
+      }
+    }
 
-    // Vector search only if needed
+    console.log('[REQ] ' + userMsg.substring(0, 40) + ' ' + (driverId ? '✓' + driverId : '') + ' [redis:' + redisTime + 'ms]');
+
+    // Broadcast request
+    broadcast('request', {
+      caller_id: callerId,
+      driver_id: driverId,
+      message: userMsg.substring(0, 100),
+      redis_ms: redisTime,
+    });
+
+    // Track active call
+    trackCall(callerId, driverId);
+
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
 
-    // Build context and messages
     const context = buildContext(memory, vectorResults, tripData, driverContext);
-    const gptMessages = [...messages];
-    const sysIdx = gptMessages.findIndex((m) => m.role === 'system');
-
+    const gptMessages = messages.slice();
+    let sysIdx = -1;
+    for (let i = 0; i < gptMessages.length; i++) {
+      if (gptMessages[i].role === 'system') {
+        sysIdx = i;
+        break;
+      }
+    }
     if (sysIdx >= 0) {
       gptMessages[sysIdx].content += '\n\n' + context;
     } else if (context) {
@@ -67,7 +93,6 @@ router.post('/chat/completions', async (req, res) => {
     }
 
     resetInactivityTimer(callerId);
-
     const t2 = Date.now();
 
     if (stream) {
@@ -81,40 +106,65 @@ router.post('/chat/completions', async (req, res) => {
 
       for await (const chunk of response) {
         if (firstChunk) {
-          console.log(`[LLM FIRST] ${Date.now() - t2}ms`);
+          console.log('[LLM FIRST] ' + (Date.now() - t2) + 'ms');
           firstChunk = false;
         }
-        const content = chunk.choices[0]?.delta?.content || '';
+        const content =
+          chunk.choices[0] && chunk.choices[0].delta && chunk.choices[0].delta.content
+            ? chunk.choices[0].delta.content
+            : '';
         fullResp += content;
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: content } }] }) + '\n\n');
       }
 
       res.write('data: [DONE]\n\n');
       res.end();
 
-      // Fire and forget
+      const totalTime = Date.now() - start;
       storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
+
+      // Broadcast response
+      broadcast('response', {
+        caller_id: callerId,
+        driver_id: driverId,
+        latency_ms: totalTime,
+      });
+
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-
-      console.log(`[DONE] ${Date.now() - start}ms total`);
+      console.log('[DONE] ' + totalTime + 'ms');
     } else {
       const response = await createChatCompletion(gptMessages);
-      console.log(`[LLM] ${Date.now() - t2}ms`);
-
+      console.log('[LLM] ' + (Date.now() - t2) + 'ms');
       const assistantMsg = response.choices[0].message.content;
       storeMemory(callerId, userMsg, assistantMsg, driverId, tripId, memory);
 
+      const totalTime = Date.now() - start;
+
+      // Broadcast response
+      broadcast('response', {
+        caller_id: callerId,
+        driver_id: driverId,
+        latency_ms: totalTime,
+      });
+
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-
-      console.log(`[DONE] ${Date.now() - start}ms total`);
-      res.json({ ...response, model: CONFIG.CHAT_MODEL });
+      console.log('[DONE] ' + totalTime + 'ms');
+      res.json({
+        id: response.id,
+        object: response.object,
+        created: response.created,
+        model: CONFIG.CHAT_MODEL,
+        choices: response.choices,
+        usage: response.usage,
+      });
     }
   } catch (err) {
     console.error('[CHAT ERR]', err.message);
+    broadcast('error', { caller_id: callerId, message: err.message });
     res.status(500).json({ error: err.message });
   }
 });
@@ -123,7 +173,7 @@ router.post('/chat/completions', async (req, res) => {
  * POST /call/end
  * Webhook for call completion
  */
-router.post('/call/end', async (req, res) => {
+router.post('/call/end', async function (req, res) {
   await handleCallCompletion(getCallerId(req, req.body), 'webhook');
   res.json({ success: true });
 });

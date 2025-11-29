@@ -1,8 +1,8 @@
 # AGY Voice Bridge
 
-Voice-enabled AI bridge for AGY Logistics driver communication system. Provides real-time chat completions with memory, trip context, and violation tracking.
+Voice-enabled AI bridge for AGY Logistics driver communication system. Provides real-time chat completions with memory, trip context, violation tracking, and WebSocket dashboard.
 
-**Version:** 5.8.7 (Performance Optimized)
+**Version:** 5.9.0 (WebSocket Dashboard)
 
 ## Features
 
@@ -13,6 +13,7 @@ Voice-enabled AI bridge for AGY Logistics driver communication system. Provides 
 - **Vector Search** - OpenAI Assistants API integration for knowledge base queries
 - **Memory Extraction** - AI-powered extraction of meaningful conversations to Airtable
 - **Call Lifecycle** - Automatic call completion detection and processing
+- **WebSocket Dashboard** - Real-time event streaming for frontend dashboards
 
 ## Prerequisites
 
@@ -43,7 +44,7 @@ npm install
 # Start the server
 npm start
 
-# Development mode (if nodemon configured)
+# Development mode (with auto-reload)
 npm run dev
 ```
 
@@ -105,17 +106,19 @@ Trigger call completion processing (memory extraction).
 GET /health
 ```
 
-Returns service health status including Redis connectivity.
+Returns service health status including Redis connectivity and WebSocket clients.
 
 **Response:**
 ```json
 {
   "status": "healthy",
-  "version": "5.8.7",
+  "version": "5.9.0",
   "redis": {
     "memory": "ok",
     "trip": "ok"
-  }
+  },
+  "websocket_clients": 2,
+  "active_calls": 1
 }
 ```
 
@@ -124,6 +127,61 @@ Returns service health status including Redis connectivity.
 ```
 GET /debug/memory/:callerId  - View caller memory
 GET /debug/trip/:driverId    - View driver trip data
+GET /debug/active            - View active calls and WebSocket clients
+```
+
+## WebSocket Dashboard
+
+Connect to `ws://localhost:8080/stream` for real-time event streaming.
+
+### Event Types
+
+| Event | Description |
+|-------|-------------|
+| `connected` | Connection established |
+| `request` | New chat request received |
+| `response` | Chat response sent |
+| `call_complete` | Call ended |
+| `extract` | Memory extraction completed |
+| `memory_created` | Airtable record created |
+| `airtable_skip` | Extraction skipped (not meaningful) |
+| `error` | Error occurred |
+
+### Example Events
+
+**Connection:**
+```json
+{
+  "type": "connected",
+  "version": "5.9.0",
+  "timestamp": "2024-01-01T00:00:00.000Z"
+}
+```
+
+**Request:**
+```json
+{
+  "type": "request",
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "caller_id": "1234567890",
+  "driver_id": "123Andy",
+  "message": "I'm running late...",
+  "redis_ms": 5
+}
+```
+
+**Memory Created:**
+```json
+{
+  "type": "memory_created",
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "record_id": "rec123...",
+  "driver_id": "123Andy",
+  "trip_id": "TR-1234567890-01",
+  "category": "InTransit",
+  "severity": "medium",
+  "summary": "Driver running 30 minutes late due to traffic."
+}
 ```
 
 ## Configuration
@@ -146,7 +204,10 @@ Default configuration values (in `CONFIG` object):
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                     AGY Voice Bridge                        │
+│                AGY Voice Bridge v5.9.0                      │
+├─────────────────────────────────────────────────────────────┤
+│  WebSocket /stream                                          │
+│    └── Real-time event broadcasting to dashboards           │
 ├─────────────────────────────────────────────────────────────┤
 │  POST /chat/completions                                     │
 │    ├── Extract driver context                               │
@@ -156,12 +217,44 @@ Default configuration values (in `CONFIG` object):
 │    ├── Build context                                        │
 │    ├── OpenAI completion (stream/non-stream)                │
 │    ├── Store memory                                         │
+│    ├── Broadcast events                                     │
 │    └── Check call ending                                    │
 ├─────────────────────────────────────────────────────────────┤
 │  Call Completion                                            │
 │    ├── Extract memories (AI)                                │
+│    ├── Broadcast extraction result                          │
 │    └── Save to Airtable (if meaningful)                     │
 └─────────────────────────────────────────────────────────────┘
+```
+
+## Project Structure
+
+```
+agy-voice-bridge/
+├── index.js              # Entry point (32 lines)
+├── package.json
+├── README.md
+├── .eslintrc.json
+├── .prettierrc
+└── src/
+    ├── config/
+    │   └── index.js      # Configuration and env validation
+    ├── utils/
+    │   ├── patterns.js   # Regex patterns, detection functions
+    │   ├── driver.js     # Driver context extraction
+    │   ├── context.js    # Context formatting
+    │   └── index.js
+    ├── services/
+    │   ├── redis.service.js     # Memory and trip data
+    │   ├── openai.service.js    # Chat and extraction
+    │   ├── airtable.service.js  # Record storage
+    │   ├── call.service.js      # Call lifecycle
+    │   ├── websocket.service.js # Dashboard broadcasting
+    │   └── index.js
+    └── routes/
+        ├── chat.routes.js    # /chat/completions, /call/end
+        ├── health.routes.js  # /, /health, /debug/*
+        └── index.js
 ```
 
 ## Memory Structure
@@ -190,33 +283,23 @@ Default configuration values (in `CONFIG` object):
 }
 ```
 
-## Trip Data Format
+## Airtable Record Fields
 
-Expected format in Redis (key: `driver_trip:{driverId}`):
-
-```json
-{
-  "pickupCity": "Chicago",
-  "deliveryCity": "Detroit",
-  "shipperName": "ABC Corp",
-  "destinationName": "XYZ Inc",
-  "status": "in_transit",
-  "location": "I-94 Mile 45",
-  "currentSpeed": 65,
-  "milesLeft": 150,
-  "truckId": "12345",
-  "fuelPercent": 75,
-  "trailerCheck": "🟢",
-  "dispatcher": "John",
-  "etaBuffer": "On Time",
-  "deliveryEarliest": "14:00",
-  "deliveryLatest": "16:00",
-  "tempSetPoint": 35,
-  "reeferMode": "Continuous",
-  "customer": "Customer ABC",
-  "loadedMiles": 280
-}
-```
+| Field | Description |
+|-------|-------------|
+| `Driver ID` | Driver identifier (e.g., 123Andy) |
+| `Trip ID` | Trip identifier (e.g., TR-1234567890-01) |
+| `Truck ID` | Truck number (optional) |
+| `Trailer ID` | Trailer ID (optional) |
+| `Customer ID` | Customer ID (optional) |
+| `Content` | Summary of the call |
+| `Category` | Delivery, Pickup, Complaint, Inquiry, InTransit, Accident |
+| `Severity` | info, low, medium, high, critical |
+| `Department` | dispatch, safety, maintenance, billing, recruiting, general |
+| `Status` | open (default) |
+| `Timestamp` | ISO timestamp |
+| `Interaction Type` | phone_call |
+| `Source System` | 11labs |
 
 ## License
 

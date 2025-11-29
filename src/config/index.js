@@ -1,7 +1,7 @@
 'use strict';
 
-const VERSION = '5.8.7';
-const VERSION_NAME = 'AGY Voice Bridge v5.8.7 - Performance Optimized';
+const VERSION = '5.9.0';
+const VERSION_NAME = 'AGY Voice Bridge v5.9.0 - WebSocket Dashboard';
 
 /**
  * Application configuration with defaults

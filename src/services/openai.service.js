@@ -7,6 +7,104 @@ const { redis } = require('./redis.service');
 const openai = new OpenAI({ apiKey: ENV.OPENAI_API_KEY });
 
 /**
+ * Enhanced extraction prompt for v5.9.0
+ */
+const EXTRACTION_PROMPT = `You are a memory extraction system for AGY Logistics, a refrigerated freight company.
+Analyze this SINGLE CALL SESSION and determine:
+1. Is this MEANINGFUL enough to store?
+2. If yes, extract the information.
+
+=== MEANINGFUL (SAVE) - If ANY of these apply: ===
+
+1. TRIP-IMPACTING INFORMATION
+   - ETA change or delay (traffic, weather, shipper, receiver)
+   - Appointment reschedule
+   - Route change
+   - Load status update (picked up, delivered, in transit)
+   - Trailer swap at yard or customer
+   - Detention issues
+   - Arrived early/late
+   - "Running late" or "running behind"
+
+2. SAFETY / INCIDENT EVENTS
+   - Accident or near-miss
+   - Roadside inspection or DOT issues
+   - Violation risk
+   - Unsafe conditions (weather, location, shipper)
+   - Wellness issues (sick, tired, can't drive, needs rest)
+   - Security concerns at location
+   - "Don't feel safe" or similar
+
+3. EQUIPMENT / MAINTENANCE ISSUES
+   - Breakdown (truck or trailer)
+   - Reefer temperature problems or alarms
+   - Engine lights, leaks, vibration
+   - Tire or brake issues
+   - Trailer or door damage
+   - Any mechanical concern
+   - "Check engine light" or warning lights
+
+4. LOAD PROBLEMS
+   - Damaged freight
+   - Shortage or overage
+   - Refused load
+   - Sealed load issues
+   - Wrong product or paperwork
+   - "They won't take it" or similar
+
+5. CUSTOMER / BUSINESS IMPACT
+   - Customer complaint
+   - Dock or facility issues
+   - Special instructions that affect operations
+   - Access problems (gate code, directions)
+   - Lumper or unloading issues
+   - Wait time complaints
+
+6. DRIVER AVAILABILITY CHANGES
+   - Time off request
+   - Schedule change
+   - Can't continue trip
+   - Personal emergency
+   - HOS limit / out of hours / "no hours left"
+   - "I can only run nights/days"
+   - "I can't take that load"
+   - "I'm off tomorrow"
+   - "My hours are almost up"
+
+7. ENTITY STATE CHANGES
+   - If call mentions driver_id, trip_id, truck_id, or trailer_id
+   - AND includes ANY change or problem about that entity
+   - ALWAYS mark as meaningful
+
+=== NOT MEANINGFUL (SKIP) - ONLY if the call is: ===
+- Just greetings ("hello", "checking in") with NO operational info
+- Wrong number / misdials
+- Silence or hangups
+- Questions answered with no downstream impact (asking for address, phone number)
+- Pure small talk with no operational content
+- "I'm here" with no delay or problem mentioned
+- Test calls
+- Repeated info already known and unchanged
+
+=== DECISION RULE ===
+When in doubt, mark as MEANINGFUL. Better to store too much than miss important operational data.
+
+Respond in JSON:
+{
+  "is_meaningful": true/false,
+  "reason": "Brief explanation",
+  "driver_id": "Format: 3-4 digits + FirstName (123Andy, 106Vlad, 1052Mike) - null if not identified",
+  "truck_id": "5-6 digit number or null",
+  "trailer_id": "TRL-XXXXX format or null",
+  "trip_id": "TR-XXXXXXX-XX or SH-XXXXXXX format - null if not mentioned",
+  "customer_id": "CUST#### or null",
+  "department": "dispatch|safety|maintenance|billing|recruiting|general|Customer Service",
+  "category": "Delivery|Pickup|Complaint|Inquiry|InTransit|Accident",
+  "severity": "info|low|medium|high|critical",
+  "summary": "2-3 sentence summary of THIS CALL ONLY"
+}`;
+
+/**
  * Search vector store using OpenAI Assistants API
  * @param {string} query - Search query
  * @param {string} driverId - Driver ID
@@ -16,14 +114,14 @@ async function searchVectorStore(query, driverId) {
   if (!ENV.AGY_ASSISTANT_ID || !query) return null;
 
   try {
-    const cacheKey = `vector_cache:${driverId || ''}:${query.substring(0, 50)}`;
+    const cacheKey = 'vector_cache:' + (driverId || '') + ':' + query.substring(0, 50);
     const cached = await redis.get(cacheKey);
     if (cached) return JSON.parse(cached);
 
     const thread = await openai.beta.threads.create();
     await openai.beta.threads.messages.create(thread.id, {
       role: 'user',
-      content: `Search driver ${driverId}: ${query}`,
+      content: 'Search driver ' + driverId + ': ' + query,
     });
     const run = await openai.beta.threads.runs.create(thread.id, {
       assistant_id: ENV.AGY_ASSISTANT_ID,
@@ -34,17 +132,29 @@ async function searchVectorStore(query, driverId) {
 
     while (runStatus.status !== 'completed' && runStatus.status !== 'failed') {
       if (Date.now() - startTime > CONFIG.VECTOR_TIMEOUT_MS) return null;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise(function (r) {
+        setTimeout(r, 300);
+      });
       runStatus = await openai.beta.threads.runs.retrieve(thread.id, run.id);
     }
 
     if (runStatus.status === 'failed') return null;
 
     const messages = await openai.beta.threads.messages.list(thread.id);
-    const result = messages.data.find((m) => m.role === 'assistant')?.content?.[0]?.text?.value;
+    let result = null;
+    for (let i = 0; i < messages.data.length; i++) {
+      if (
+        messages.data[i].role === 'assistant' &&
+        messages.data[i].content &&
+        messages.data[i].content[0]
+      ) {
+        result = messages.data[i].content[0].text.value;
+        break;
+      }
+    }
 
     if (result) {
-      redis.set(cacheKey, JSON.stringify(result), 'EX', CONFIG.VECTOR_CACHE_TTL).catch(() => {});
+      redis.set(cacheKey, JSON.stringify(result), 'EX', CONFIG.VECTOR_CACHE_TTL).catch(function () {});
     }
 
     return result;
@@ -80,27 +190,15 @@ async function createChatCompletion(messages) {
 }
 
 /**
- * Extract memories from session using AI
- * @param {Object} memory - Caller memory
+ * Extract memories from exchanges using AI
+ * @param {Array} exchanges - Session exchanges
  * @returns {Promise<Object|null>}
  */
-async function extractMemories(memory) {
-  if (!memory?.sessions?.length) return null;
-
-  const session = memory.sessions[memory.sessions.length - 1];
-  if (!session.exchanges || session.exchanges.length < CONFIG.MIN_EXCHANGES_FOR_EXTRACTION) {
-    return null;
-  }
-
-  const EXTRACTION_PROMPT = `You are a memory extraction system for AGY Logistics. Extract MEANINGFUL information.
-CATEGORIES: 1.TRIP-IMPACTING 2.SAFETY 3.EQUIPMENT 4.LOAD PROBLEMS 5.CUSTOMER IMPACT 6.DRIVER AVAILABILITY 7.ENTITY CHANGES
-SEVERITY: critical|high|medium|low|info
-OUTPUT JSON: {"is_meaningful":true/false,"summary":"...","category":"...","severity":"...","entities":{"driver_id":null,"trip_id":null},"reason":"..."}`;
-
+async function extractMemories(exchanges) {
   try {
     let text = '';
-    for (const ex of session.exchanges) {
-      text += `Driver: ${ex.user}\nAgent: ${ex.assistant}\n\n`;
+    for (let i = 0; i < exchanges.length; i++) {
+      text += 'Driver: ' + exchanges[i].user + '\nAgent: ' + exchanges[i].assistant + '\n\n';
     }
 
     const response = await openai.chat.completions.create({
@@ -112,7 +210,16 @@ OUTPUT JSON: {"is_meaningful":true/false,"summary":"...","category":"...","sever
       response_format: { type: 'json_object' },
     });
 
-    return JSON.parse(response.choices[0].message.content);
+    const result = JSON.parse(response.choices[0].message.content);
+    console.log(
+      '[EXTRACT] meaningful=' +
+        result.is_meaningful +
+        ' category=' +
+        result.category +
+        ' severity=' +
+        result.severity
+    );
+    return result;
   } catch (err) {
     console.error('[EXTRACT ERR]', err.message);
     return null;
@@ -121,6 +228,7 @@ OUTPUT JSON: {"is_meaningful":true/false,"summary":"...","category":"...","sever
 
 module.exports = {
   openai,
+  EXTRACTION_PROMPT,
   searchVectorStore,
   createChatCompletionStream,
   createChatCompletion,
