@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AGY Voice Bridge v5.9 - Live Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Poppins:wght@600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; background: #0a0f1a; }
+    h1, h2, h3 { font-family: 'Poppins', sans-serif; }
+    code, .mono { font-family: 'JetBrains Mono', monospace; }
+    
+    .flow-line {
+      stroke-dasharray: 8;
+      animation: dash 20s linear infinite;
+    }
+    @keyframes dash {
+      to { stroke-dashoffset: -100; }
+    }
+    
+    .pulse-dot {
+      animation: pulseDot 2s ease-in-out infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.2); }
+    }
+    
+    .glow-green {
+      box-shadow: 0 0 10px #22c55e, 0 0 20px #22c55e40;
+    }
+    .glow-blue {
+      box-shadow: 0 0 10px #3b82f6, 0 0 20px #3b82f640;
+    }
+    .glow-orange {
+      box-shadow: 0 0 10px #f97316, 0 0 20px #f9731640;
+    }
+    .glow-purple {
+      box-shadow: 0 0 10px #8b5cf6, 0 0 20px #8b5cf640;
+    }
+    
+    .data-flow {
+      stroke-dasharray: 5;
+      animation: dataFlow 2s ease-in-out infinite;
+    }
+    @keyframes dataFlow {
+      0% { stroke-dashoffset: 10; opacity: 0.4; }
+      50% { stroke-dashoffset: 0; opacity: 1; }
+      100% { stroke-dashoffset: -10; opacity: 0.4; }
+    }
+    
+    .sync-pulse {
+      animation: syncPulse 3s ease-in-out infinite;
+    }
+    @keyframes syncPulse {
+      0%, 100% { opacity: 0.3; }
+      50% { opacity: 1; }
+    }
+    
+    .slide-in {
+      animation: slideIn 0.3s ease-out;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(-10px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    
+    .fade-in {
+      animation: fadeIn 0.4s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .log-container {
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    .log-container::-webkit-scrollbar {
+      width: 4px;
+    }
+    .log-container::-webkit-scrollbar-track {
+      background: #1e293b;
+    }
+    .log-container::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 2px;
+    }
+    
+    .memory-card {
+      animation: memoryPop 0.4s ease-out;
+    }
+    @keyframes memoryPop {
+      0% { opacity: 0; transform: scale(0.9); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    
+    .step-active {
+      animation: stepGlow 1s ease-in-out;
+    }
+    @keyframes stepGlow {
+      0% { box-shadow: 0 0 0 rgba(34, 197, 94, 0); }
+      50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.8); }
+      100% { box-shadow: 0 0 0 rgba(34, 197, 94, 0); }
+    }
+  </style>
+</head>
+<body class="text-white min-h-screen p-6">
+  
+  <div class="max-w-7xl mx-auto">
+    
+    <!-- Header -->
+    <div class="text-center mb-8">
+      <h1 class="text-4xl font-bold mb-2">AGY Voice Bridge</h1>
+      <p class="text-slate-400 text-lg">Live Dashboard - Real-time Call Monitoring &amp; Memory Extraction</p>
+      <div class="flex items-center justify-center gap-3 mt-4 flex-wrap">
+        <span class="bg-teal-500/20 text-teal-400 px-3 py-1 rounded-full text-sm font-medium border border-teal-500/30">v5.9.0</span>
+        <span id="connectionStatus" class="bg-red-500/20 text-red-400 px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2 border border-red-500/30">
+          <span id="statusDot" class="w-2 h-2 bg-red-400 rounded-full"></span>
+          <span id="statusText">Disconnected</span>
+        </span>
+        <span class="bg-green-500/20 text-green-400 px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2 border border-green-500/30">
+          <span class="w-2 h-2 bg-green-400 rounded-full pulse-dot"></span>
+          GPT-5.1
+        </span>
+        <span class="bg-purple-500/20 text-purple-400 px-3 py-1 rounded-full text-sm font-medium border border-purple-500/30">
+          WebSocket Live
+        </span>
+      </div>
+    </div>
+    
+    <!-- Stats Row -->
+    <div class="grid grid-cols-2 md:grid-cols-6 gap-3 mb-6">
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statActive" class="text-2xl font-bold text-blue-400">0</p>
+        <p class="text-xs text-slate-400">Active Calls</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statTotal" class="text-2xl font-bold text-slate-300">0</p>
+        <p class="text-xs text-slate-400">Total Today</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statMemories" class="text-2xl font-bold text-green-400">0</p>
+        <p class="text-xs text-slate-400">Memories</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statSkipped" class="text-2xl font-bold text-slate-500">0</p>
+        <p class="text-xs text-slate-400">Skipped</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statLatency" class="text-2xl font-bold text-amber-400">-</p>
+        <p class="text-xs text-slate-400">Avg Latency</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700/50 rounded-xl p-4 text-center">
+        <p id="statClients" class="text-2xl font-bold text-purple-400">0</p>
+        <p class="text-xs text-slate-400">WS Clients</p>
+      </div>
+    </div>
+    
+    <!-- Architecture Diagram -->
+    <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 mb-6">
+      <h2 class="text-xl font-semibold mb-4 text-center">High-Level Architecture</h2>
+      
+      <svg viewBox="0 0 1200 520" class="w-full">
+        <!-- Background grid -->
+        <defs>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)"/>
+        
+        <!-- Labels -->
+        <text x="100" y="30" fill="#64748b" font-size="11" text-anchor="middle">Voice Call</text>
+        <text x="300" y="30" fill="#64748b" font-size="11" text-anchor="middle">Chat API</text>
+        <text x="620" y="30" fill="#64748b" font-size="11" text-anchor="middle">Events</text>
+        
+        <!-- Flow Lines - Top row -->
+        <path d="M 160 70 L 210 70" stroke="#2dd4bf" stroke-width="2" fill="none" class="flow-line"/>
+        <path d="M 390 70 L 450 70" stroke="#2dd4bf" stroke-width="2" fill="none" class="flow-line"/>
+        <path d="M 610 70 L 680 70" stroke="#22c55e" stroke-width="2" fill="none" stroke-dasharray="5" class="data-flow"/>
+        
+        <!-- Vertical lines from Bridge -->
+        <path d="M 530 110 L 530 155 L 100 155 L 100 195" stroke="#3b82f6" stroke-width="2" fill="none"/>
+        <path d="M 530 110 L 530 155 L 285 155 L 285 195" stroke="#f97316" stroke-width="2" fill="none"/>
+        <path d="M 530 110 L 530 155 L 470 155 L 470 195" stroke="#8b5cf6" stroke-width="2" fill="none" class="data-flow" stroke-dasharray="5"/>
+        <path d="M 530 110 L 530 155 L 635 155 L 635 195" stroke="#22c55e" stroke-width="2" fill="none"/>
+        
+        <!-- Return lines -->
+        <path d="M 120 305 L 120 340 L 515 340 L 515 110" stroke="#3b82f6" stroke-width="1.5" fill="none" stroke-dasharray="4" opacity="0.6"/>
+        <path d="M 305 305 L 305 355 L 500 355 L 500 110" stroke="#f97316" stroke-width="1.5" fill="none" stroke-dasharray="4" opacity="0.6"/>
+        
+        <!-- Memory extraction flow -->
+        <path d="M 530 110 L 530 155 L 810 155 L 810 195" stroke="#ec4899" stroke-width="2" fill="none"/>
+        <path d="M 810 305 L 810 370 L 635 370 L 635 305" stroke="#ec4899" stroke-width="2" fill="none" class="sync-pulse" stroke-dasharray="6"/>
+        <path d="M 635 370 L 470 370 L 470 305" stroke="#8b5cf6" stroke-width="2" fill="none" class="sync-pulse" stroke-dasharray="6"/>
+        
+        <!-- Airtable TMS sync lines -->
+        <path d="M 285 430 L 285 305" stroke="#f97316" stroke-width="2" fill="none" class="sync-pulse" stroke-dasharray="8"/>
+        
+        <!-- Driver Phone -->
+        <rect x="40" y="45" width="120" height="55" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+        <text x="100" y="70" fill="#94a3b8" font-size="18" text-anchor="middle">📱</text>
+        <text x="100" y="88" fill="#e2e8f0" font-size="11" font-weight="500" text-anchor="middle">Driver Phone</text>
+        
+        <!-- ElevenLabs -->
+        <rect x="210" y="45" width="180" height="55" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+        <text x="245" y="70" fill="#94a3b8" font-size="16">🎙️</text>
+        <text x="300" y="68" fill="#e2e8f0" font-size="12" font-weight="600">ElevenLabs</text>
+        <text x="300" y="85" fill="#64748b" font-size="10">Voice AI · STT + TTS</text>
+        
+        <!-- AGY Bridge -->
+        <rect x="450" y="45" width="160" height="65" rx="8" fill="#0f172a" stroke="#2dd4bf" stroke-width="2"/>
+        <circle cx="595" cy="52" r="5" fill="#22c55e" class="pulse-dot"/>
+        <text x="530" y="70" fill="#2dd4bf" font-size="14" font-weight="700" text-anchor="middle">AGY Bridge</text>
+        <text x="530" y="87" fill="#64748b" font-size="10" text-anchor="middle">v5.9.0 · Cloud Run</text>
+        <text x="530" y="102" fill="#94a3b8" font-size="9" text-anchor="middle">WebSocket Enabled</text>
+        
+        <!-- WebSocket Dashboard -->
+        <rect x="680" y="45" width="160" height="55" rx="8" fill="#1e293b" stroke="#a855f7" stroke-width="1.5"/>
+        <text x="715" y="70" fill="#a855f7" font-size="16">📡</text>
+        <text x="760" y="68" fill="#a855f7" font-size="12" font-weight="600">WebSocket</text>
+        <text x="760" y="85" fill="#64748b" font-size="10">Dashboard · Real-time</text>
+        
+        <!-- Redis #1 - Memory -->
+        <rect x="25" y="195" width="170" height="110" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="2"/>
+        <circle cx="48" cy="218" r="8" fill="#3b82f6"/>
+        <text x="110" y="222" fill="#3b82f6" font-size="12" font-weight="600" text-anchor="middle">Redis #1</text>
+        <text x="110" y="242" fill="#94a3b8" font-size="9" text-anchor="middle">Conversation Memory</text>
+        <text x="110" y="260" fill="#64748b" font-size="8" text-anchor="middle">Upstash · 7-day TTL</text>
+        <text x="110" y="285" fill="#60a5fa" font-size="8" font-family="monospace" text-anchor="middle">memory:{caller_id}</text>
+        
+        <!-- Redis #2 - Trips -->
+        <rect x="210" y="195" width="170" height="110" rx="10" fill="#1e293b" stroke="#f97316" stroke-width="2"/>
+        <circle cx="233" cy="218" r="8" fill="#f97316"/>
+        <text x="295" y="222" fill="#f97316" font-size="12" font-weight="600" text-anchor="middle">Redis #2</text>
+        <text x="295" y="242" fill="#94a3b8" font-size="9" text-anchor="middle">Live Trip Data</text>
+        <text x="295" y="260" fill="#64748b" font-size="8" text-anchor="middle">Redis Labs · 15-min TTL</text>
+        <text x="295" y="285" fill="#fb923c" font-size="8" font-family="monospace" text-anchor="middle">driver_trip:{driver_id}</text>
+        
+        <!-- Vector Store -->
+        <rect x="395" y="195" width="150" height="110" rx="10" fill="#1e293b" stroke="#8b5cf6" stroke-width="2"/>
+        <text x="418" y="222" fill="#94a3b8" font-size="14">📚</text>
+        <text x="470" y="222" fill="#8b5cf6" font-size="12" font-weight="600" text-anchor="middle">Vector Store</text>
+        <text x="470" y="242" fill="#94a3b8" font-size="9" text-anchor="middle">OpenAI Assistant</text>
+        <text x="470" y="260" fill="#64748b" font-size="8" text-anchor="middle">~1000ms search</text>
+        <rect x="425" y="275" width="70" height="18" rx="4" fill="#8b5cf620" stroke="#8b5cf6" stroke-width="1"/>
+        <text x="460" y="287" fill="#a78bfa" font-size="9" text-anchor="middle">GPT-4.1</text>
+        
+        <!-- GPT-5.1 -->
+        <rect x="560" y="195" width="150" height="110" rx="10" fill="#1e293b" stroke="#22c55e" stroke-width="2"/>
+        <text x="583" y="222" fill="#94a3b8" font-size="14">🧠</text>
+        <text x="635" y="222" fill="#22c55e" font-size="12" font-weight="600" text-anchor="middle">GPT-5.1</text>
+        <text x="635" y="242" fill="#94a3b8" font-size="9" text-anchor="middle">Main LLM</text>
+        <text x="635" y="260" fill="#64748b" font-size="8" text-anchor="middle">~2000ms · Streaming</text>
+        <rect x="590" y="275" width="90" height="18" rx="4" fill="#22c55e20" stroke="#22c55e" stroke-width="1"/>
+        <text x="635" y="287" fill="#4ade80" font-size="9" text-anchor="middle">⭐ FLAGSHIP</text>
+        
+        <!-- Airtable Memory -->
+        <rect x="725" y="195" width="170" height="110" rx="10" fill="#1e293b" stroke="#ec4899" stroke-width="2"/>
+        <text x="748" y="222" fill="#94a3b8" font-size="14">📝</text>
+        <text x="810" y="222" fill="#ec4899" font-size="12" font-weight="600" text-anchor="middle">Airtable</text>
+        <text x="810" y="242" fill="#94a3b8" font-size="9" text-anchor="middle">Memory Records</text>
+        <text x="810" y="260" fill="#64748b" font-size="8" text-anchor="middle">GPT-5.1 Extraction</text>
+        <rect x="765" y="275" width="90" height="18" rx="4" fill="#ec489920" stroke="#ec4899" stroke-width="1"/>
+        <text x="810" y="287" fill="#f472b6" font-size="9" text-anchor="middle">→ Vector Sync</text>
+        
+        <!-- Cloud Function -->
+        <rect x="60" y="420" width="150" height="60" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+        <text x="90" y="450" fill="#94a3b8" font-size="14">☁️</text>
+        <text x="135" y="448" fill="#94a3b8" font-size="11" font-weight="500">Cloud Function</text>
+        <text x="135" y="465" fill="#64748b" font-size="9">agy-trip-sync</text>
+        
+        <!-- Airtable TMS -->
+        <rect x="230" y="420" width="150" height="60" rx="8" fill="#1e293b" stroke="#f97316" stroke-width="2" stroke-dasharray="4"/>
+        <text x="260" y="450" fill="#94a3b8" font-size="14">📊</text>
+        <text x="305" y="448" fill="#f97316" font-size="11" font-weight="500">Airtable TMS</text>
+        <text x="305" y="465" fill="#64748b" font-size="9">Trip Data Source</text>
+        
+        <!-- Sync arrow -->
+        <path d="M 210 450 L 230 450" stroke="#f97316" stroke-width="2" fill="none" marker-end="url(#arrowOrange)"/>
+        
+        <!-- Legend -->
+        <rect x="950" y="180" width="180" height="130" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+        <text x="1040" y="205" fill="#94a3b8" font-size="11" font-weight="600" text-anchor="middle">Data Flow Legend</text>
+        <line x1="965" y1="225" x2="1000" y2="225" stroke="#3b82f6" stroke-width="2"/>
+        <text x="1010" y="228" fill="#64748b" font-size="9">Memory lookup</text>
+        <line x1="965" y1="248" x2="1000" y2="248" stroke="#f97316" stroke-width="2"/>
+        <text x="1010" y="251" fill="#64748b" font-size="9">Trip data lookup</text>
+        <line x1="965" y1="271" x2="1000" y2="271" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="4"/>
+        <text x="1010" y="274" fill="#64748b" font-size="9">Vector search</text>
+        <line x1="965" y1="294" x2="1000" y2="294" stroke="#22c55e" stroke-width="2"/>
+        <text x="1010" y="297" fill="#64748b" font-size="9">AI response</text>
+        
+        <!-- Arrow markers -->
+        <defs>
+          <marker id="arrowOrange" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+            <path d="M0,0 L0,6 L9,3 z" fill="#f97316"/>
+          </marker>
+        </defs>
+      </svg>
+    </div>
+    
+    <!-- Main Content Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      
+      <!-- Live Event Log -->
+      <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-semibold flex items-center gap-2">
+            <span class="w-2 h-2 bg-green-500 rounded-full pulse-dot"></span>
+            Live Event Log
+          </h2>
+          <button onclick="clearLog()" class="text-xs text-slate-400 hover:text-white px-2 py-1 bg-slate-800 rounded hover:bg-slate-700 transition-colors">Clear</button>
+        </div>
+        <div id="eventLog" class="log-container space-y-1 mono text-xs bg-slate-950/50 rounded-lg p-3">
+          <div class="text-slate-500 text-center py-6">
+            Connecting to WebSocket...
+          </div>
+        </div>
+      </div>
+      
+      <!-- Memory Extraction Pipeline -->
+      <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
+        <h2 class="text-lg font-semibold mb-4">Memory Extraction Pipeline</h2>
+        
+        <div class="space-y-3">
+          <div class="flex items-center gap-3">
+            <div id="step1" class="w-9 h-9 bg-blue-500/20 border border-blue-500/50 rounded-lg flex items-center justify-center shrink-0 transition-all">
+              <span class="text-blue-400 font-bold text-sm">1</span>
+            </div>
+            <div class="flex-1">
+              <p class="font-medium text-blue-400 text-sm">Call Ends</p>
+              <p class="text-xs text-slate-500">User says "bye" or 30s inactivity</p>
+            </div>
+          </div>
+          
+          <div class="flex items-center gap-3">
+            <div id="step2" class="w-9 h-9 bg-purple-500/20 border border-purple-500/50 rounded-lg flex items-center justify-center shrink-0 transition-all">
+              <span class="text-purple-400 font-bold text-sm">2</span>
+            </div>
+            <div class="flex-1">
+              <p class="font-medium text-purple-400 text-sm">Load Session</p>
+              <p class="text-xs text-slate-500">Retrieve exchanges from Redis</p>
+            </div>
+          </div>
+          
+          <div class="flex items-center gap-3">
+            <div id="step3" class="w-9 h-9 bg-green-500/20 border border-green-500/50 rounded-lg flex items-center justify-center shrink-0 transition-all">
+              <span class="text-green-400 font-bold text-sm">3</span>
+            </div>
+            <div class="flex-1">
+              <p class="font-medium text-green-400 text-sm">GPT-5.1 Extraction</p>
+              <p class="text-xs text-slate-500">Analyze for meaningful content</p>
+            </div>
+          </div>
+          
+          <div class="flex items-center gap-3">
+            <div id="step4" class="w-9 h-9 bg-amber-500/20 border border-amber-500/50 rounded-lg flex items-center justify-center shrink-0 transition-all">
+              <span class="text-amber-400 font-bold text-sm">4</span>
+            </div>
+            <div class="flex-1">
+              <p class="font-medium text-amber-400 text-sm">Decision</p>
+              <p class="text-xs text-slate-500">is_meaningful? → Category + Severity</p>
+            </div>
+          </div>
+          
+          <div class="flex items-center gap-3">
+            <div id="step5" class="w-9 h-9 bg-pink-500/20 border border-pink-500/50 rounded-lg flex items-center justify-center shrink-0 transition-all">
+              <span class="text-pink-400 font-bold text-sm">5</span>
+            </div>
+            <div class="flex-1">
+              <p class="font-medium text-pink-400 text-sm">Airtable → Vector Store</p>
+              <p class="text-xs text-slate-500">Save record, sync to embeddings</p>
+            </div>
+          </div>
+        </div>
+        
+        <!-- Current Extraction Info -->
+        <div id="currentExtraction" class="mt-4 bg-slate-800/50 rounded-lg p-3 hidden border border-slate-700">
+          <p class="text-xs text-slate-400 mb-2 font-medium">CURRENT EXTRACTION</p>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div><span class="text-slate-500">Driver:</span> <span id="extDriver" class="text-white font-medium">-</span></div>
+            <div><span class="text-slate-500">Category:</span> <span id="extCategory" class="text-white font-medium">-</span></div>
+            <div><span class="text-slate-500">Severity:</span> <span id="extSeverity" class="text-white font-medium">-</span></div>
+            <div><span class="text-slate-500">Trip:</span> <span id="extTrip" class="text-white font-medium">-</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Recent Memories -->
+    <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5 mb-6">
+      <h2 class="text-lg font-semibold mb-4">Recent Memories Created</h2>
+      <div id="recentMemories" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="text-slate-500 text-center py-6 col-span-full text-sm">
+          No memories created yet...
+        </div>
+      </div>
+    </div>
+    
+    <!-- Bottom Row -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      
+      <!-- Memory Categories -->
+      <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
+        <h2 class="text-lg font-semibold mb-4">Extraction Categories</h2>
+        <div class="grid grid-cols-4 gap-2">
+          <div class="bg-red-500/10 border border-red-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">🚨</span>
+            <p class="text-red-400 font-medium text-xs mt-1">Safety</p>
+          </div>
+          <div class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">⏰</span>
+            <p class="text-amber-400 font-medium text-xs mt-1">Delay</p>
+          </div>
+          <div class="bg-blue-500/10 border border-blue-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">🔧</span>
+            <p class="text-blue-400 font-medium text-xs mt-1">Equipment</p>
+          </div>
+          <div class="bg-purple-500/10 border border-purple-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">📦</span>
+            <p class="text-purple-400 font-medium text-xs mt-1">Load</p>
+          </div>
+          <div class="bg-green-500/10 border border-green-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">👤</span>
+            <p class="text-green-400 font-medium text-xs mt-1">Availability</p>
+          </div>
+          <div class="bg-pink-500/10 border border-pink-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">🏢</span>
+            <p class="text-pink-400 font-medium text-xs mt-1">Customer</p>
+          </div>
+          <div class="bg-teal-500/10 border border-teal-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">🚛</span>
+            <p class="text-teal-400 font-medium text-xs mt-1">InTransit</p>
+          </div>
+          <div class="bg-slate-500/10 border border-slate-500/30 rounded-lg p-2 text-center">
+            <span class="text-lg">📋</span>
+            <p class="text-slate-400 font-medium text-xs mt-1">Inquiry</p>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Severity Guide -->
+      <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
+        <h2 class="text-lg font-semibold mb-4">Severity Levels</h2>
+        <div class="space-y-2">
+          <div class="flex items-center gap-3">
+            <span class="w-3 h-3 bg-red-500 rounded-full"></span>
+            <span class="text-red-400 font-medium text-sm w-16">Critical</span>
+            <span class="text-slate-400 text-xs">Accident, injury, load refused, reefer failure</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="w-3 h-3 bg-orange-500 rounded-full"></span>
+            <span class="text-orange-400 font-medium text-sm w-16">High</span>
+            <span class="text-slate-400 text-xs">2+ hr delay, safety concern, equipment down</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="w-3 h-3 bg-amber-500 rounded-full"></span>
+            <span class="text-amber-400 font-medium text-sm w-16">Medium</span>
+            <span class="text-slate-400 text-xs">30min-2hr delay, minor issue, detention</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="w-3 h-3 bg-blue-500 rounded-full"></span>
+            <span class="text-blue-400 font-medium text-sm w-16">Low</span>
+            <span class="text-slate-400 text-xs">Minor update, small delay, routine change</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="w-3 h-3 bg-slate-500 rounded-full"></span>
+            <span class="text-slate-400 font-medium text-sm w-16">Info</span>
+            <span class="text-slate-400 text-xs">Status update, no problems, arrived on time</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Footer -->
+    <div class="text-center text-slate-500 text-xs">
+      <p>AGY Logistics Voice AI Bridge v5.9.0 - WebSocket Dashboard</p>
+      <p class="mt-1">Dual Redis + Airtable Memory + OpenAI Vector Store</p>
+    </div>
+    
+  </div>
+
+  <script>
+    // Configuration
+    const BRIDGE_URL = 'https://agy-11labs-bridge-181509438418.us-central1.run.app';
+    const WS_URL = 'wss://agy-11labs-bridge-181509438418.us-central1.run.app/stream';
+    const HEALTH_POLL_INTERVAL = 10000;
+    
+    // State
+    let ws = null;
+    let reconnectAttempts = 0;
+    let stats = { active: 0, total: 0, memories: 0, skipped: 0, latencies: [] };
+    
+    // DOM Elements
+    const elements = {
+      connectionStatus: document.getElementById('connectionStatus'),
+      statusDot: document.getElementById('statusDot'),
+      statusText: document.getElementById('statusText'),
+      eventLog: document.getElementById('eventLog'),
+      recentMemories: document.getElementById('recentMemories'),
+      currentExtraction: document.getElementById('currentExtraction'),
+      statActive: document.getElementById('statActive'),
+      statTotal: document.getElementById('statTotal'),
+      statMemories: document.getElementById('statMemories'),
+      statSkipped: document.getElementById('statSkipped'),
+      statLatency: document.getElementById('statLatency'),
+      statClients: document.getElementById('statClients'),
+    };
+    
+    // Utility
+    function formatTime(date) {
+      return new Date(date).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    
+    function getSeverityColor(severity) {
+      const colors = { critical: 'red', high: 'orange', medium: 'amber', low: 'blue', info: 'slate' };
+      return colors[severity] || 'slate';
+    }
+    
+    function getCategoryIcon(category) {
+      const icons = { Delivery: '📦', Pickup: '🏭', Complaint: '😤', Inquiry: '📋', InTransit: '🚛', Accident: '🚨' };
+      return icons[category] || '📝';
+    }
+    
+    // WebSocket Connection
+    function connectWebSocket() {
+      addLogEvent('system', { message: 'Connecting to WebSocket...' });
+      
+      try {
+        ws = new WebSocket(WS_URL);
+        
+        ws.onopen = function() {
+          reconnectAttempts = 0;
+          setConnected(true);
+          addLogEvent('system', { message: 'Connected to AGY Bridge v5.9.0' });
+        };
+        
+        ws.onmessage = function(event) {
+          try {
+            const data = JSON.parse(event.data);
+            handleEvent(data);
+          } catch (e) {
+            console.error('Failed to parse message:', e);
+          }
+        };
+        
+        ws.onclose = function() {
+          setConnected(false);
+          addLogEvent('system', { message: 'Disconnected. Reconnecting...' });
+          scheduleReconnect();
+        };
+        
+        ws.onerror = function(err) {
+          console.error('WebSocket error:', err);
+          setConnected(false);
+        };
+      } catch (e) {
+        console.error('WebSocket connection failed:', e);
+        setConnected(false);
+        scheduleReconnect();
+      }
+    }
+    
+    function scheduleReconnect() {
+      reconnectAttempts++;
+      const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
+      setTimeout(connectWebSocket, delay);
+    }
+    
+    function setConnected(connected) {
+      if (connected) {
+        elements.connectionStatus.className = 'bg-green-500/20 text-green-400 px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2 border border-green-500/30';
+        elements.statusDot.className = 'w-2 h-2 bg-green-400 rounded-full pulse-dot';
+        elements.statusText.textContent = 'Connected';
+      } else {
+        elements.connectionStatus.className = 'bg-red-500/20 text-red-400 px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2 border border-red-500/30';
+        elements.statusDot.className = 'w-2 h-2 bg-red-400 rounded-full';
+        elements.statusText.textContent = 'Disconnected';
+      }
+    }
+    
+    // Event Handling
+    function handleEvent(data) {
+      switch (data.type) {
+        case 'connected':
+          break;
+        case 'request':
+          stats.total++;
+          stats.active++;
+          addLogEvent('request', data);
+          break;
+        case 'response':
+          stats.active = Math.max(0, stats.active - 1);
+          stats.latencies.push(data.latency_ms);
+          if (stats.latencies.length > 100) stats.latencies.shift();
+          addLogEvent('response', data);
+          break;
+        case 'call_complete':
+          stats.active = Math.max(0, stats.active - 1);
+          addLogEvent('call_complete', data);
+          animateStep(1);
+          animateStep(2);
+          break;
+        case 'extract':
+          addLogEvent('extract', data);
+          animateStep(3);
+          animateStep(4);
+          if (data.meaningful) {
+            showCurrentExtraction(data);
+          }
+          break;
+        case 'memory_created':
+          stats.memories++;
+          addLogEvent('memory_created', data);
+          addRecentMemory(data);
+          animateStep(5);
+          break;
+        case 'airtable_skip':
+          stats.skipped++;
+          addLogEvent('skipped', data);
+          break;
+        case 'error':
+          addLogEvent('error', data);
+          break;
+      }
+      updateStats();
+    }
+    
+    // Log Events
+    function addLogEvent(type, data) {
+      const time = formatTime(new Date());
+      let html = '';
+      
+      switch (type) {
+        case 'system':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-slate-400">' + data.message + '</span>';
+          break;
+        case 'request':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-blue-400">[REQ]</span> ' + (data.message || '') + ' ' + (data.driver_id ? '<span class="text-green-400">✓' + data.driver_id + '</span>' : '') + ' <span class="text-slate-600">[' + data.redis_ms + 'ms]</span>';
+          break;
+        case 'response':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-green-400">[DONE]</span> ' + (data.driver_id || '') + ' <span class="text-amber-400">' + data.latency_ms + 'ms</span>';
+          break;
+        case 'call_complete':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-amber-400">[CALL END]</span> ' + (data.caller_id?.slice(-8) || '') + ' <span class="text-slate-500">(' + data.reason + ')</span>';
+          break;
+        case 'extract':
+          var extColor = data.meaningful ? 'text-green-400' : 'text-slate-500';
+          html = '<span class="text-slate-600">' + time + '</span> <span class="' + extColor + '">[EXTRACT]</span> meaningful=' + data.meaningful + ' ' + (data.category ? '<span class="text-purple-400">' + data.category + '</span>' : '') + ' ' + (data.severity ? '<span class="text-amber-400">' + data.severity + '</span>' : '');
+          break;
+        case 'memory_created':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-pink-400">[MEMORY]</span> <span class="text-green-400">✓ Created</span> ' + (data.driver_id || '') + ' ' + (data.category || '') + ' / ' + (data.severity || '');
+          break;
+        case 'skipped':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-slate-500">[SKIP]</span> Not meaningful';
+          break;
+        case 'error':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-red-400">[ERROR]</span> ' + data.message;
+          break;
+      }
+      
+      var div = document.createElement('div');
+      div.className = 'py-0.5 slide-in';
+      div.innerHTML = html;
+      
+      var placeholder = elements.eventLog.querySelector('.text-center');
+      if (placeholder) placeholder.remove();
+      
+      elements.eventLog.insertBefore(div, elements.eventLog.firstChild);
+      
+      while (elements.eventLog.children.length > 50) {
+        elements.eventLog.removeChild(elements.eventLog.lastChild);
+      }
+    }
+    
+    function clearLog() {
+      elements.eventLog.innerHTML = '<div class="text-slate-500 text-center py-6">Log cleared</div>';
+    }
+    
+    function animateStep(step) {
+      var el = document.getElementById('step' + step);
+      if (el) {
+        el.classList.add('step-active', 'glow-green');
+        setTimeout(function() {
+          el.classList.remove('step-active', 'glow-green');
+        }, 2000);
+      }
+    }
+    
+    function showCurrentExtraction(data) {
+      elements.currentExtraction.classList.remove('hidden');
+      document.getElementById('extDriver').textContent = data.driver_id || '-';
+      document.getElementById('extCategory').textContent = data.category || '-';
+      document.getElementById('extSeverity').textContent = data.severity || '-';
+      document.getElementById('extTrip').textContent = data.trip_id || '-';
+      
+      setTimeout(function() {
+        elements.currentExtraction.classList.add('hidden');
+      }, 8000);
+    }
+    
+    function addRecentMemory(data) {
+      var color = getSeverityColor(data.severity);
+      var icon = getCategoryIcon(data.category);
+      
+      var card = document.createElement('div');
+      card.className = 'bg-' + color + '-500/10 border border-' + color + '-500/30 rounded-lg p-3 memory-card';
+      card.innerHTML = '<div class="flex items-center gap-2 mb-1"><span class="text-lg">' + icon + '</span><span class="text-' + color + '-400 font-medium text-sm">' + (data.category || 'Unknown') + '</span><span class="text-xs bg-' + color + '-500/20 text-' + color + '-400 px-1.5 py-0.5 rounded">' + (data.severity || 'info') + '</span></div><div class="text-xs"><p class="text-slate-300"><span class="text-slate-500">Driver:</span> ' + (data.driver_id || '-') + '</p><p class="text-slate-400 truncate mt-1">' + (data.summary || '') + '</p><p class="text-slate-600 mt-1">' + formatTime(new Date()) + '</p></div>';
+      
+      var placeholder = elements.recentMemories.querySelector('.col-span-full');
+      if (placeholder) placeholder.remove();
+      
+      elements.recentMemories.insertBefore(card, elements.recentMemories.firstChild);
+      
+      while (elements.recentMemories.children.length > 4) {
+        elements.recentMemories.removeChild(elements.recentMemories.lastChild);
+      }
+    }
+    
+    function updateStats() {
+      elements.statActive.textContent = stats.active;
+      elements.statTotal.textContent = stats.total;
+      elements.statMemories.textContent = stats.memories;
+      elements.statSkipped.textContent = stats.skipped;
+      
+      if (stats.latencies.length > 0) {
+        var avg = Math.round(stats.latencies.reduce(function(a, b) { return a + b; }, 0) / stats.latencies.length);
+        elements.statLatency.textContent = avg + 'ms';
+      }
+    }
+    
+    async function pollHealth() {
+      try {
+        var response = await fetch(BRIDGE_URL + '/health');
+        var data = await response.json();
+        elements.statClients.textContent = data.websocket_clients || 0;
+        if (data.active_calls !== undefined) {
+          stats.active = data.active_calls;
+          elements.statActive.textContent = stats.active;
+        }
+      } catch (err) {
+        console.error('Health check failed:', err);
+      }
+    }
+    
+    function init() {
+      console.log('AGY Voice Bridge Dashboard v5.9 initialized');
+      connectWebSocket();
+      pollHealth();
+      setInterval(pollHealth, HEALTH_POLL_INTERVAL);
+    }
+    
+    // Manual test function
+    window.testMemory = function() {
+      handleEvent({
+        type: 'memory_created',
+        driver_id: '252JASON',
+        category: 'InTransit',
+        severity: 'medium',
+        trip_id: 'TR-0000137897-01',
+        summary: 'Driver reported breakdown near receiver, repair completed, rolling again.'
+      });
+    };
+    
+    init();
+  </script>
+</body>
+</html>
