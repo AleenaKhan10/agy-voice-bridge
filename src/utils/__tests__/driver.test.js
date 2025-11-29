@@ -1,6 +1,6 @@
 'use strict';
 
-const { extractDriverContext, getCallerId, getDriverId } = require('../driver');
+const { extractDriverContext, getCallerId, getDriverId, getSessionId, generateSessionId } = require('../driver');
 
 describe('driver', () => {
   describe('extractDriverContext', () => {
@@ -141,6 +141,111 @@ describe('driver', () => {
     it('should return null if no driver ID found', () => {
       expect(getDriverId({}, {})).toBe(null);
       expect(getDriverId({}, null)).toBe(null);
+    });
+  });
+
+  describe('generateSessionId', () => {
+    it('should generate unique session IDs', () => {
+      const id1 = generateSessionId();
+      const id2 = generateSessionId();
+
+      expect(id1).toMatch(/^ses_[a-z0-9]+$/);
+      expect(id2).toMatch(/^ses_[a-z0-9]+$/);
+      expect(id1).not.toBe(id2);
+    });
+  });
+
+  describe('getSessionId', () => {
+    it('should return phone session for driver with phone number', () => {
+      const body = {
+        drivers: [{ driverId: 'D1', phoneNumber: '+1-555-123-4567' }],
+      };
+      const req = { headers: {}, ip: '192.168.1.1' };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('phone_15551234567');
+      expect(result.session_type).toBe('phone_call');
+    });
+
+    it('should return explicit session_id if provided', () => {
+      const body = { session_id: 'my-custom-session' };
+      const req = { headers: {}, ip: '192.168.1.1' };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('my-custom-session');
+      expect(result.session_type).toBe('explicit');
+    });
+
+    it('should return conversation session for conversation_id', () => {
+      const body = { conversation_id: 'conv-abc-123' };
+      const req = { headers: {} };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('conv_conv-abc-123');
+      expect(result.session_type).toBe('conversation');
+    });
+
+    it('should return conversation session from header', () => {
+      const body = {};
+      const req = { headers: { 'x-conversation-id': 'header-conv-456' } };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('conv_header-conv-456');
+      expect(result.session_type).toBe('conversation');
+    });
+
+    it('should return phone session for phone-like caller_id', () => {
+      const body = { caller_id: '+1-800-555-1234' };
+      const req = { headers: {} };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('phone_18005551234');
+      expect(result.session_type).toBe('phone_call');
+    });
+
+    it('should return caller session for non-phone caller_id', () => {
+      const body = { caller_id: 'user-abc-123' };
+      const req = { headers: {} };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('caller_user-abc-123');
+      expect(result.session_type).toBe('caller_id');
+    });
+
+    it('should return IP session for browser widget', () => {
+      const body = {};
+      const req = { headers: {}, ip: '203.0.113.50' };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toBe('ip_203_0_113_50');
+      expect(result.session_type).toBe('browser_widget');
+    });
+
+    it('should generate session for localhost IP', () => {
+      const body = {};
+      const req = { headers: {}, ip: '127.0.0.1' };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toMatch(/^ses_/);
+      expect(result.session_type).toBe('generated');
+    });
+
+    it('should generate session when no identifiers available', () => {
+      const body = {};
+      const req = { headers: {} };
+
+      const result = getSessionId(req, body);
+
+      expect(result.session_id).toMatch(/^ses_/);
+      expect(result.session_type).toBe('generated');
     });
   });
 });
