@@ -2,6 +2,8 @@
 
 const express = require('express');
 const { CONFIG } = require('../config');
+const { logger } = require('../services/logger.service');
+const { asyncHandler } = require('../middleware');
 const {
   extractDriverContext,
   getCallerId,
@@ -25,19 +27,21 @@ const {
 } = require('../services');
 
 const router = express.Router();
+const log = logger.child({ module: 'chat-routes' });
 
 /**
  * POST /chat/completions
  * OpenAI-compatible chat completions endpoint
  */
-router.post('/chat/completions', async function (req, res) {
-  const messages = req.body.messages;
-  const stream = req.body.stream;
-  const start = Date.now();
-  const callerId = getCallerId(req, req.body);
-  const driverContext = extractDriverContext(req.body);
+router.post(
+  '/chat/completions',
+  asyncHandler(async function (req, res) {
+    const messages = req.body.messages;
+    const stream = req.body.stream;
+    const start = Date.now();
+    const callerId = getCallerId(req, req.body);
+    const driverContext = extractDriverContext(req.body);
 
-  try {
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
     const driverIdFromContext = driverContext ? driverContext.driverId : null;
@@ -61,7 +65,10 @@ router.post('/chat/completions', async function (req, res) {
       }
     }
 
-    console.log('[REQ] ' + userMsg.substring(0, 40) + ' ' + (driverId ? '✓' + driverId : '') + ' [redis:' + redisTime + 'ms]');
+    log.info(
+      { caller_id: callerId, driver_id: driverId, redis_ms: redisTime, message_preview: userMsg.substring(0, 40) },
+      'Chat request received'
+    );
 
     // Broadcast request
     broadcast('request', {
@@ -106,7 +113,7 @@ router.post('/chat/completions', async function (req, res) {
 
       for await (const chunk of response) {
         if (firstChunk) {
-          console.log('[LLM FIRST] ' + (Date.now() - t2) + 'ms');
+          log.debug({ caller_id: callerId, ttfb_ms: Date.now() - t2 }, 'LLM first chunk');
           firstChunk = false;
         }
         const content =
@@ -133,10 +140,11 @@ router.post('/chat/completions', async function (req, res) {
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-      console.log('[DONE] ' + totalTime + 'ms');
+      log.info({ caller_id: callerId, driver_id: driverId, total_ms: totalTime, stream: true }, 'Chat completed');
     } else {
       const response = await createChatCompletion(gptMessages);
-      console.log('[LLM] ' + (Date.now() - t2) + 'ms');
+      const llmTime = Date.now() - t2;
+      log.debug({ caller_id: callerId, llm_ms: llmTime }, 'LLM response');
       const assistantMsg = response.choices[0].message.content;
       storeMemory(callerId, userMsg, assistantMsg, driverId, tripId, memory);
 
@@ -152,7 +160,7 @@ router.post('/chat/completions', async function (req, res) {
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-      console.log('[DONE] ' + totalTime + 'ms');
+      log.info({ caller_id: callerId, driver_id: driverId, total_ms: totalTime, stream: false }, 'Chat completed');
       res.json({
         id: response.id,
         object: response.object,
@@ -162,20 +170,21 @@ router.post('/chat/completions', async function (req, res) {
         usage: response.usage,
       });
     }
-  } catch (err) {
-    console.error('[CHAT ERR]', err.message);
-    broadcast('error', { caller_id: callerId, message: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 /**
  * POST /call/end
  * Webhook for call completion
  */
-router.post('/call/end', async function (req, res) {
-  await handleCallCompletion(getCallerId(req, req.body), 'webhook');
-  res.json({ success: true });
-});
+router.post(
+  '/call/end',
+  asyncHandler(async function (req, res) {
+    const callerId = getCallerId(req, req.body);
+    log.info({ caller_id: callerId }, 'Call end webhook received');
+    await handleCallCompletion(callerId, 'webhook');
+    res.json({ success: true });
+  })
+);
 
 module.exports = router;

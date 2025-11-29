@@ -2,30 +2,60 @@
 
 const { WebSocketServer } = require('ws');
 const { VERSION } = require('../config');
+const { logger } = require('./logger.service');
+const { validateWebSocketToken, extractWebSocketToken } = require('../middleware/auth');
 
 let wss = null;
 const frontendClients = new Map();
 const activeCalls = new Map();
 
 /**
- * Initialize WebSocket server
+ * Initialize WebSocket server with token authentication
  * @param {http.Server} server - HTTP server instance
  */
 function initWebSocket(server) {
-  wss = new WebSocketServer({ server, path: '/stream' });
+  wss = new WebSocketServer({
+    server,
+    path: '/stream',
+    verifyClient: function (info, callback) {
+      const token = extractWebSocketToken(info.req);
+      const isValid = validateWebSocketToken(token);
 
-  wss.on('connection', function (ws) {
+      if (!isValid) {
+        logger.warn({
+          ip: info.req.socket.remoteAddress,
+        }, 'WebSocket connection rejected - invalid token');
+        callback(false, 401, 'Unauthorized');
+        return;
+      }
+
+      callback(true);
+    },
+  });
+
+  wss.on('connection', function (ws, req) {
     const clientId = Date.now();
-    console.log('[WS] Dashboard connected:', clientId);
+    const clientIp = req.socket.remoteAddress;
+
+    logger.info({
+      clientId: clientId,
+      ip: clientIp,
+    }, 'Dashboard connected');
+
     frontendClients.set(clientId, ws);
 
     ws.on('close', function () {
-      console.log('[WS] Dashboard disconnected:', clientId);
+      logger.info({
+        clientId: clientId,
+      }, 'Dashboard disconnected');
       frontendClients.delete(clientId);
     });
 
     ws.on('error', function (err) {
-      console.error('[WS] Error:', err.message);
+      logger.error({
+        clientId: clientId,
+        err: err.message,
+      }, 'WebSocket error');
       frontendClients.delete(clientId);
     });
 
@@ -38,6 +68,7 @@ function initWebSocket(server) {
     );
   });
 
+  logger.info('WebSocket server initialized on /stream');
   return wss;
 }
 
@@ -53,13 +84,22 @@ function broadcast(eventType, data) {
     ...data,
   });
 
+  let sentCount = 0;
   frontendClients.forEach(function (client, id) {
     if (client.readyState === 1) {
       client.send(message);
+      sentCount++;
     } else {
       frontendClients.delete(id);
     }
   });
+
+  if (sentCount > 0) {
+    logger.debug({
+      event: eventType,
+      recipients: sentCount,
+    }, 'Broadcast sent');
+  }
 }
 
 /**
@@ -69,6 +109,10 @@ function broadcast(eventType, data) {
  */
 function trackCall(callerId, driverId) {
   activeCalls.set(callerId, { driver_id: driverId, started: Date.now() });
+  logger.debug({
+    callerId: callerId,
+    driverId: driverId,
+  }, 'Call tracked');
 }
 
 /**
@@ -77,6 +121,9 @@ function trackCall(callerId, driverId) {
  */
 function untrackCall(callerId) {
   activeCalls.delete(callerId);
+  logger.debug({
+    callerId: callerId,
+  }, 'Call untracked');
 }
 
 /**

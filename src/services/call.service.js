@@ -5,6 +5,7 @@ const { loadMemory } = require('./redis.service');
 const { extractMemories } = require('./openai.service');
 const { saveToAirtable } = require('./airtable.service');
 const { broadcast, untrackCall } = require('./websocket.service');
+const { logger } = require('./logger.service');
 
 const inactivityTimers = new Map();
 
@@ -14,7 +15,7 @@ const inactivityTimers = new Map();
  * @param {string} reason - Completion reason
  */
 async function handleCallCompletion(callerId, reason) {
-  console.log('[CALL COMPLETE] ' + callerId + ' - ' + reason);
+  logger.info({ callerId: callerId, reason: reason }, 'Call complete');
 
   // Broadcast call ended
   broadcast('call_complete', {
@@ -31,15 +32,16 @@ async function handleCallCompletion(callerId, reason) {
 
   const memory = await loadMemory(callerId);
   if (!memory || !memory.sessions || !memory.sessions.length) {
-    console.log('[CALL COMPLETE] No memory found');
+    logger.debug({ callerId: callerId }, 'No memory found');
     return;
   }
 
   const session = memory.sessions[memory.sessions.length - 1];
   if (!session.exchanges || session.exchanges.length < CONFIG.MIN_EXCHANGES_FOR_EXTRACTION) {
-    console.log(
-      '[CALL COMPLETE] Not enough exchanges (' + (session.exchanges ? session.exchanges.length : 0) + ')'
-    );
+    logger.debug({
+      callerId: callerId,
+      exchanges: session.exchanges ? session.exchanges.length : 0,
+    }, 'Not enough exchanges for extraction');
     return;
   }
 
