@@ -7,6 +7,7 @@ const { asyncHandler } = require('../middleware');
 const {
   extractDriverContext,
   getCallerId,
+  getSessionId,
   detectTripId,
   needsVectorSearch,
   buildContext,
@@ -41,6 +42,7 @@ router.post(
     const start = Date.now();
     const callerId = getCallerId(req, req.body);
     const driverContext = extractDriverContext(req.body);
+    const sessionInfo = getSessionId(req, req.body);
 
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
@@ -66,20 +68,29 @@ router.post(
     }
 
     log.info(
-      { caller_id: callerId, driver_id: driverId, redis_ms: redisTime, message_preview: userMsg.substring(0, 40) },
+      {
+        caller_id: callerId,
+        driver_id: driverId,
+        session_id: sessionInfo.session_id,
+        session_type: sessionInfo.session_type,
+        redis_ms: redisTime,
+        message_preview: userMsg.substring(0, 40),
+      },
       'Chat request received'
     );
 
-    // Broadcast request
+    // Broadcast request with session info
     broadcast('request', {
+      session_id: sessionInfo.session_id,
+      session_type: sessionInfo.session_type,
       caller_id: callerId,
       driver_id: driverId,
       message: userMsg.substring(0, 100),
       redis_ms: redisTime,
     });
 
-    // Track active call
-    trackCall(callerId, driverId);
+    // Track active call with session
+    trackCall(callerId, driverId, sessionInfo.session_id);
 
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
@@ -130,8 +141,10 @@ router.post(
       const totalTime = Date.now() - start;
       storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
 
-      // Broadcast response
+      // Broadcast response with session info
       broadcast('response', {
+        session_id: sessionInfo.session_id,
+        session_type: sessionInfo.session_type,
         caller_id: callerId,
         driver_id: driverId,
         latency_ms: totalTime,
@@ -140,7 +153,10 @@ router.post(
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-      log.info({ caller_id: callerId, driver_id: driverId, total_ms: totalTime, stream: true }, 'Chat completed');
+      log.info(
+        { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: true },
+        'Chat completed'
+      );
     } else {
       const response = await createChatCompletion(gptMessages);
       const llmTime = Date.now() - t2;
@@ -150,8 +166,10 @@ router.post(
 
       const totalTime = Date.now() - start;
 
-      // Broadcast response
+      // Broadcast response with session info
       broadcast('response', {
+        session_id: sessionInfo.session_id,
+        session_type: sessionInfo.session_type,
         caller_id: callerId,
         driver_id: driverId,
         latency_ms: totalTime,
@@ -160,7 +178,10 @@ router.post(
       if (isUserEnding(userMsg)) {
         scheduleCallCompletion(callerId, 'user_ended');
       }
-      log.info({ caller_id: callerId, driver_id: driverId, total_ms: totalTime, stream: false }, 'Chat completed');
+      log.info(
+        { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: false },
+        'Chat completed'
+      );
       res.json({
         id: response.id,
         object: response.object,

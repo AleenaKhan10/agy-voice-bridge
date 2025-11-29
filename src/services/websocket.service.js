@@ -106,12 +106,18 @@ function broadcast(eventType, data) {
  * Track an active call
  * @param {string} callerId - Caller ID
  * @param {string} driverId - Driver ID
+ * @param {string} sessionId - Session ID for frontend grouping
  */
-function trackCall(callerId, driverId) {
-  activeCalls.set(callerId, { driver_id: driverId, started: Date.now() });
+function trackCall(callerId, driverId, sessionId) {
+  activeCalls.set(callerId, {
+    driver_id: driverId,
+    session_id: sessionId || callerId,
+    started: Date.now(),
+  });
   logger.debug({
     callerId: callerId,
     driverId: driverId,
+    sessionId: sessionId,
   }, 'Call tracked');
 }
 
@@ -133,7 +139,12 @@ function untrackCall(callerId) {
 function getActiveCalls() {
   const calls = [];
   activeCalls.forEach(function (v, k) {
-    calls.push({ caller_id: k, driver_id: v.driver_id, duration_ms: Date.now() - v.started });
+    calls.push({
+      caller_id: k,
+      driver_id: v.driver_id,
+      session_id: v.session_id,
+      duration_ms: Date.now() - v.started,
+    });
   });
   return calls;
 }

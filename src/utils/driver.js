@@ -65,8 +65,97 @@ function getDriverId(body, memory) {
   return null;
 }
 
+/**
+ * Generate unique session ID
+ * @returns {string} Unique session ID
+ */
+function generateSessionId() {
+  const timestamp = Date.now().toString(36);
+  const random = Math.random().toString(36).substring(2, 8);
+  return 'ses_' + timestamp + random;
+}
+
+/**
+ * Get session ID for WebSocket grouping
+ * Priority:
+ * 1. Phone number (visible caller ID from phone call)
+ * 2. Explicit session_id from body
+ * 3. conversation_id from body/headers
+ * 4. IP-based session (browser widget)
+ * 5. Generate unique session_id (hidden phone number)
+ *
+ * @param {Object} req - Express request
+ * @param {Object} body - Request body
+ * @returns {Object} Session info { session_id, session_type }
+ */
+function getSessionId(req, body) {
+  const driverContext = extractDriverContext(body);
+
+  // 1. Phone call with visible caller ID
+  if (driverContext?.phoneNumber) {
+    const phone = driverContext.phoneNumber.replace(/\D/g, '');
+    if (phone && phone.length >= 10) {
+      return {
+        session_id: 'phone_' + phone,
+        session_type: 'phone_call',
+      };
+    }
+  }
+
+  // 2. Explicit session_id provided
+  if (body?.session_id) {
+    return {
+      session_id: body.session_id,
+      session_type: 'explicit',
+    };
+  }
+
+  // 3. Conversation ID (from Vapi or other platforms)
+  const conversationId = body?.conversation_id || req.headers['x-conversation-id'];
+  if (conversationId) {
+    return {
+      session_id: 'conv_' + conversationId,
+      session_type: 'conversation',
+    };
+  }
+
+  // 4. Caller ID from body/headers (may be IP-based for widgets)
+  const callerId = body?.caller_id || req.headers['x-caller-id'];
+  if (callerId) {
+    // Check if it looks like a phone number
+    const digits = callerId.replace(/\D/g, '');
+    if (digits.length >= 10) {
+      return {
+        session_id: 'phone_' + digits,
+        session_type: 'phone_call',
+      };
+    }
+    return {
+      session_id: 'caller_' + callerId,
+      session_type: 'caller_id',
+    };
+  }
+
+  // 5. IP-based session (browser widget)
+  const ip = req.ip || req.socket?.remoteAddress;
+  if (ip && ip !== '::1' && ip !== '127.0.0.1') {
+    return {
+      session_id: 'ip_' + ip.replace(/[.:]/g, '_'),
+      session_type: 'browser_widget',
+    };
+  }
+
+  // 6. Generate unique session ID (fallback for hidden numbers)
+  return {
+    session_id: generateSessionId(),
+    session_type: 'generated',
+  };
+}
+
 module.exports = {
   extractDriverContext,
   getCallerId,
   getDriverId,
+  getSessionId,
+  generateSessionId,
 };
