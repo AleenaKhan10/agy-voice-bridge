@@ -2,6 +2,7 @@
 
 const Redis = require('ioredis');
 const { ENV, CONFIG } = require('../config');
+const { logger } = require('./logger.service');
 
 // Memory Redis client
 const redis = new Redis(ENV.REDIS_URL, {
@@ -9,7 +10,13 @@ const redis = new Redis(ENV.REDIS_URL, {
   lazyConnect: true,
 });
 
-redis.on('error', (err) => console.error('[REDIS ERR]', err.message));
+redis.on('error', function (err) {
+  logger.error({ err: err.message }, 'Redis memory error');
+});
+
+redis.on('connect', function () {
+  logger.info('Redis memory connected');
+});
 
 // Trip data Redis client (optional)
 let redisTripData = null;
@@ -18,7 +25,14 @@ if (ENV.REDIS_TRIP_URL) {
     maxRetriesPerRequest: 3,
     lazyConnect: true,
   });
-  redisTripData.on('error', (err) => console.error('[REDIS TRIP ERR]', err.message));
+
+  redisTripData.on('error', function (err) {
+    logger.error({ err: err.message }, 'Redis trip error');
+  });
+
+  redisTripData.on('connect', function () {
+    logger.info('Redis trip connected');
+  });
 }
 
 /**
@@ -28,13 +42,13 @@ if (ENV.REDIS_TRIP_URL) {
  */
 async function loadMemory(callerId) {
   try {
-    const data = await redis.get(`memory:${callerId}`);
+    const data = await redis.get('memory:' + callerId);
     if (data) {
       return JSON.parse(data);
     }
     return null;
   } catch (err) {
-    console.error('[MEMORY ERR]', err.message);
+    logger.error({ callerId: callerId, err: err.message }, 'Memory load error');
     return null;
   }
 }
@@ -66,7 +80,7 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
 
     if (!lastSession || now - lastSession.last_activity > CONFIG.SESSION_GAP_MS) {
       currentSession = {
-        session_id: `session_${now}`,
+        session_id: 'session_' + now,
         started_at: new Date().toISOString(),
         last_activity: now,
         trip_ids: tripId ? [tripId] : [],
@@ -90,13 +104,13 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
     memory.updated_at = new Date().toISOString();
 
     // Fire and forget - don't await
-    redis
-      .set(`memory:${callerId}`, JSON.stringify(memory), 'EX', CONFIG.MEMORY_TTL)
-      .catch((err) => console.error('[MEMORY STORE ERR]', err.message));
+    redis.set('memory:' + callerId, JSON.stringify(memory), 'EX', CONFIG.MEMORY_TTL).catch(function (err) {
+      logger.error({ callerId: callerId, err: err.message }, 'Memory store error');
+    });
 
     return memory;
   } catch (err) {
-    console.error('[MEMORY STORE ERR]', err.message);
+    logger.error({ callerId: callerId, err: err.message }, 'Memory store error');
     return null;
   }
 }
@@ -109,13 +123,13 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
 async function loadTripData(driverId) {
   if (!driverId || !redisTripData) return null;
   try {
-    const data = await redisTripData.get(`driver_trip:${driverId}`);
+    const data = await redisTripData.get('driver_trip:' + driverId);
     if (data) {
       return JSON.parse(data);
     }
     return null;
   } catch (err) {
-    console.error('[TRIP DATA ERR]', err.message);
+    logger.error({ driverId: driverId, err: err.message }, 'Trip data load error');
     return null;
   }
 }
@@ -131,7 +145,8 @@ async function checkHealth() {
   try {
     await redis.ping();
     r1 = 'ok';
-  } catch {
+  } catch (err) {
+    logger.warn({ err: err.message }, 'Redis memory health check failed');
     r1 = 'err';
   }
 
@@ -142,7 +157,8 @@ async function checkHealth() {
     } else {
       r2 = 'n/a';
     }
-  } catch {
+  } catch (err) {
+    logger.warn({ err: err.message }, 'Redis trip health check failed');
     r2 = 'err';
   }
 

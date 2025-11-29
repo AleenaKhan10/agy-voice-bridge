@@ -1,0 +1,35 @@
+# Dependencies
+node_modules
+npm-debug.log
+
+# Git
+.git
+.gitignore
+
+# Tests
+__tests__
+*.test.js
+coverage
+
+# Development
+.eslintrc.json
+.prettierrc
+.env
+.env.*
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Documentation (optional, keep for dev image)
+# docs/
+
+# Logs
+*.log
+logs

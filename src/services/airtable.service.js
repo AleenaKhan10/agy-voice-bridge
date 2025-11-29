@@ -3,6 +3,7 @@
 const Airtable = require('airtable');
 const { ENV } = require('../config');
 const { broadcast } = require('./websocket.service');
+const { logger } = require('./logger.service');
 
 const airtable = new Airtable({ apiKey: ENV.AIRTABLE_API_KEY });
 const memoryBase = airtable.base(ENV.AIRTABLE_BASE_ID);
@@ -16,7 +17,7 @@ const memoryTable = memoryBase(ENV.AIRTABLE_TABLE);
  */
 async function saveToAirtable(extraction, memory) {
   if (!extraction || !extraction.is_meaningful) {
-    console.log('[AIRTABLE] Skipped - not meaningful');
+    logger.debug({ reason: 'not meaningful' }, 'Airtable save skipped');
     broadcast('airtable_skip', { reason: 'not meaningful' });
     return null;
   }
@@ -42,7 +43,11 @@ async function saveToAirtable(extraction, memory) {
     if (extraction.customer_id) record['Customer ID'] = extraction.customer_id;
 
     const created = await memoryTable.create(record);
-    console.log('[AIRTABLE] Record created: ' + extraction.category + ' / ' + extraction.severity);
+    logger.info({
+      recordId: created.id,
+      category: extraction.category,
+      severity: extraction.severity,
+    }, 'Airtable record created');
 
     // Broadcast memory creation
     broadcast('memory_created', {
@@ -56,7 +61,7 @@ async function saveToAirtable(extraction, memory) {
 
     return true;
   } catch (err) {
-    console.error('[AIRTABLE ERR]', err.message);
+    logger.error({ err: err.message }, 'Airtable save error');
     broadcast('error', { message: 'Airtable save failed: ' + err.message });
     return null;
   }

@@ -3,6 +3,7 @@
 const OpenAI = require('openai');
 const { ENV, CONFIG } = require('../config');
 const { redis } = require('./redis.service');
+const { logger } = require('./logger.service');
 
 const openai = new OpenAI({ apiKey: ENV.OPENAI_API_KEY });
 
@@ -116,7 +117,10 @@ async function searchVectorStore(query, driverId) {
   try {
     const cacheKey = 'vector_cache:' + (driverId || '') + ':' + query.substring(0, 50);
     const cached = await redis.get(cacheKey);
-    if (cached) return JSON.parse(cached);
+    if (cached) {
+      logger.debug({ driverId: driverId }, 'Vector cache hit');
+      return JSON.parse(cached);
+    }
 
     const thread = await openai.beta.threads.create();
     await openai.beta.threads.messages.create(thread.id, {
@@ -131,14 +135,20 @@ async function searchVectorStore(query, driverId) {
     const startTime = Date.now();
 
     while (runStatus.status !== 'completed' && runStatus.status !== 'failed') {
-      if (Date.now() - startTime > CONFIG.VECTOR_TIMEOUT_MS) return null;
+      if (Date.now() - startTime > CONFIG.VECTOR_TIMEOUT_MS) {
+        logger.warn({ driverId: driverId, elapsed: Date.now() - startTime }, 'Vector search timeout');
+        return null;
+      }
       await new Promise(function (r) {
         setTimeout(r, 300);
       });
       runStatus = await openai.beta.threads.runs.retrieve(thread.id, run.id);
     }
 
-    if (runStatus.status === 'failed') return null;
+    if (runStatus.status === 'failed') {
+      logger.error({ driverId: driverId }, 'Vector search failed');
+      return null;
+    }
 
     const messages = await openai.beta.threads.messages.list(thread.id);
     let result = null;
@@ -155,11 +165,12 @@ async function searchVectorStore(query, driverId) {
 
     if (result) {
       redis.set(cacheKey, JSON.stringify(result), 'EX', CONFIG.VECTOR_CACHE_TTL).catch(function () {});
+      logger.debug({ driverId: driverId, elapsed: Date.now() - startTime }, 'Vector search complete');
     }
 
     return result;
   } catch (err) {
-    console.error('[VECTOR ERR]', err.message);
+    logger.error({ driverId: driverId, err: err.message }, 'Vector search error');
     return null;
   }
 }
@@ -211,17 +222,14 @@ async function extractMemories(exchanges) {
     });
 
     const result = JSON.parse(response.choices[0].message.content);
-    console.log(
-      '[EXTRACT] meaningful=' +
-        result.is_meaningful +
-        ' category=' +
-        result.category +
-        ' severity=' +
-        result.severity
-    );
+    logger.info({
+      meaningful: result.is_meaningful,
+      category: result.category,
+      severity: result.severity,
+    }, 'Extraction complete');
     return result;
   } catch (err) {
-    console.error('[EXTRACT ERR]', err.message);
+    logger.error({ err: err.message }, 'Extraction error');
     return null;
   }
 }

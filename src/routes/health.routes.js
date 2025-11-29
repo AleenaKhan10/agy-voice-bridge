@@ -2,9 +2,12 @@
 
 const express = require('express');
 const { VERSION } = require('../config');
+const { logger } = require('../services/logger.service');
+const { asyncHandler } = require('../middleware');
 const { checkHealth, loadMemory, loadTripData, getActiveCalls, getClientCount } = require('../services');
 
 const router = express.Router();
+const log = logger.child({ module: 'health-routes' });
 
 /**
  * GET /
@@ -18,34 +21,52 @@ router.get('/', function (_req, res) {
  * GET /health
  * Health check endpoint
  */
-router.get('/health', async function (_req, res) {
-  const redis = await checkHealth();
-  res.json({
-    status: 'healthy',
-    version: VERSION,
-    redis: redis,
-    websocket_clients: getClientCount(),
-    active_calls: getActiveCalls().length,
-  });
-});
+router.get(
+  '/health',
+  asyncHandler(async function (_req, res) {
+    const redis = await checkHealth();
+    const activeCalls = getActiveCalls();
+    const clientCount = getClientCount();
+
+    log.debug({ redis_status: redis, active_calls: activeCalls.length, ws_clients: clientCount }, 'Health check');
+
+    res.json({
+      status: 'healthy',
+      version: VERSION,
+      redis: redis,
+      websocket_clients: clientCount,
+      active_calls: activeCalls.length,
+    });
+  })
+);
 
 /**
  * GET /debug/memory/:id
  * Debug endpoint for memory inspection
  */
-router.get('/debug/memory/:id', async function (req, res) {
-  const memory = await loadMemory(req.params.id);
-  res.json(memory || { error: 'none' });
-});
+router.get(
+  '/debug/memory/:id',
+  asyncHandler(async function (req, res) {
+    const id = req.params.id;
+    log.debug({ id }, 'Debug memory lookup');
+    const memory = await loadMemory(id);
+    res.json(memory || { error: 'none' });
+  })
+);
 
 /**
  * GET /debug/trip/:id
  * Debug endpoint for trip data inspection
  */
-router.get('/debug/trip/:id', async function (req, res) {
-  const tripData = await loadTripData(req.params.id);
-  res.json(tripData || { error: 'none' });
-});
+router.get(
+  '/debug/trip/:id',
+  asyncHandler(async function (req, res) {
+    const id = req.params.id;
+    log.debug({ id }, 'Debug trip lookup');
+    const tripData = await loadTripData(id);
+    res.json(tripData || { error: 'none' });
+  })
+);
 
 /**
  * GET /debug/active

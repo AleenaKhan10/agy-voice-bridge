@@ -1,0 +1,439 @@
+openapi: 3.0.3
+info:
+  title: AGY Voice Bridge API
+  description: |
+    Voice-to-LLM bridge for trucking dispatch operations.
+
+    This API provides OpenAI-compatible chat completion endpoints with
+    additional features for driver context, memory management, and
+    real-time WebSocket dashboard integration.
+  version: 5.9.0
+  contact:
+    name: AGY Logistics
+  license:
+    name: Proprietary
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+  - url: https://api.agylogistics.com
+    description: Production
+
+tags:
+  - name: Chat
+    description: Chat completion endpoints
+  - name: Health
+    description: Health and status endpoints
+  - name: Debug
+    description: Debug and inspection endpoints
+
+security:
+  - ApiKeyAuth: []
+
+paths:
+  /:
+    get:
+      tags:
+        - Health
+      summary: Service Info
+      description: Returns basic service information
+      security: []
+      responses:
+        '200':
+          description: Service information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceInfo'
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health Check
+      description: Returns health status including Redis connectivity and active connections
+      security: []
+      responses:
+        '200':
+          description: Health status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /chat/completions:
+    post:
+      tags:
+        - Chat
+      summary: Chat Completions
+      description: |
+        OpenAI-compatible chat completion endpoint with driver context support.
+        Supports both streaming and non-streaming responses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Chat completion response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+            text/event-stream:
+              schema:
+                type: string
+                description: Server-sent events stream
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /call/end:
+    post:
+      tags:
+        - Chat
+      summary: Call End Webhook
+      description: Webhook to signal end of a call session, triggers memory extraction
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                caller_id:
+                  type: string
+                  description: Caller identifier
+      responses:
+        '200':
+          description: Call end acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+
+  /debug/memory/{id}:
+    get:
+      tags:
+        - Debug
+      summary: Get Caller Memory
+      description: Retrieve stored memory for a specific caller
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Caller ID or phone number
+      responses:
+        '200':
+          description: Caller memory data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallerMemory'
+
+  /debug/trip/{id}:
+    get:
+      tags:
+        - Debug
+      summary: Get Trip Data
+      description: Retrieve cached trip data for a driver
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Driver ID
+      responses:
+        '200':
+          description: Trip data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripData'
+
+  /debug/active:
+    get:
+      tags:
+        - Debug
+      summary: Get Active Calls
+      description: List all currently active call sessions
+      responses:
+        '200':
+          description: Active calls and connections
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveCalls'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for authentication (optional if not configured)
+
+  schemas:
+    ServiceInfo:
+      type: object
+      properties:
+        service:
+          type: string
+          example: AGY Voice Bridge
+        version:
+          type: string
+          example: 5.9.0
+        websocket:
+          type: string
+          example: /stream
+
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+          example: healthy
+        version:
+          type: string
+          example: 5.9.0
+        redis:
+          type: string
+          enum: [connected, disconnected]
+          example: connected
+        websocket_clients:
+          type: integer
+          example: 3
+        active_calls:
+          type: integer
+          example: 5
+
+    ChatCompletionRequest:
+      type: object
+      required:
+        - messages
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+          description: Array of chat messages
+        stream:
+          type: boolean
+          default: false
+          description: Enable streaming response
+        caller_id:
+          type: string
+          description: Caller identifier for memory lookup
+        conversation_id:
+          type: string
+          description: Conversation identifier
+        driver_id:
+          type: string
+          description: Driver ID for context
+        driver_name:
+          type: string
+          description: Driver name
+        call_type:
+          type: string
+          enum: [general, violation, check-in, emergency]
+          description: Type of call for context
+        violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Violation'
+          description: List of violations to address
+        custom_rules:
+          type: string
+          description: Special instructions for this call
+        drivers:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriverInfo'
+          description: Alternative driver context format
+
+    ChatMessage:
+      type: object
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant]
+        content:
+          type: string
+
+    ChatCompletionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          example: chatcmpl-abc123
+        object:
+          type: string
+          example: chat.completion
+        created:
+          type: integer
+          example: 1699000000
+        model:
+          type: string
+          example: gpt-4o-mini
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              message:
+                $ref: '#/components/schemas/ChatMessage'
+              finish_reason:
+                type: string
+        usage:
+          type: object
+          properties:
+            prompt_tokens:
+              type: integer
+            completion_tokens:
+              type: integer
+            total_tokens:
+              type: integer
+
+    Violation:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [VIOLATION, WARNING]
+        description:
+          type: string
+
+    DriverInfo:
+      type: object
+      properties:
+        driverId:
+          type: string
+        driverName:
+          type: string
+        phoneNumber:
+          type: string
+        violations:
+          type: object
+          properties:
+            violationDetails:
+              type: array
+              items:
+                $ref: '#/components/schemas/Violation'
+        customRules:
+          type: string
+
+    CallerMemory:
+      type: object
+      properties:
+        driver_id:
+          type: string
+        sessions:
+          type: array
+          items:
+            type: object
+            properties:
+              start_time:
+                type: string
+                format: date-time
+              trip_ids:
+                type: array
+                items:
+                  type: string
+              exchanges:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    user:
+                      type: string
+                    assistant:
+                      type: string
+
+    TripData:
+      type: object
+      properties:
+        pickupCity:
+          type: string
+        deliveryCity:
+          type: string
+        status:
+          type: string
+        location:
+          type: string
+        currentSpeed:
+          type: integer
+        milesLeft:
+          type: string
+        truckId:
+          type: string
+        fuelPercent:
+          type: string
+        dispatcher:
+          type: string
+        etaBuffer:
+          type: string
+
+    ActiveCalls:
+      type: object
+      properties:
+        active_calls:
+          type: array
+          items:
+            type: object
+            properties:
+              caller_id:
+                type: string
+              driver_id:
+                type: string
+              started_at:
+                type: string
+                format: date-time
+        websocket_clients:
+          type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        statusCode:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Unauthorized
+            statusCode: 401
+            timestamp: '2024-01-15T10:30:00Z'
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Internal server error
+            statusCode: 500
+            timestamp: '2024-01-15T10:30:00Z'
