@@ -80,7 +80,7 @@ function generateSessionId() {
  * Priority:
  * 1. Phone number (visible caller ID from phone call)
  * 2. Explicit session_id from body
- * 3. conversation_id from body/headers
+ * 3. Call SID from body/headers
  * 4. IP-based session (browser widget)
  * 5. Generate unique session_id (hidden phone number)
  *
@@ -110,12 +110,12 @@ function getSessionId(req, body) {
     };
   }
 
-  // 3. Conversation ID (from Vapi or other platforms)
-  const conversationId = body?.conversation_id || req.headers['x-conversation-id'];
-  if (conversationId) {
+  // 3. Call SID (from Vapi or other platforms)
+  const callSid = req.headers['x-call-sid'] || body?.call_sid;
+  if (callSid) {
     return {
-      session_id: 'conv_' + conversationId,
-      session_type: 'conversation',
+      session_id: callSid,
+      session_type: 'call_sid',
     };
   }
 
@@ -136,7 +136,16 @@ function getSessionId(req, body) {
     };
   }
 
-  // 5. IP-based session (browser widget)
+  // 5. Conversation ID (from Vapi or other platforms)
+  const conversationId = body?.conversation_id || req.headers['x-conversation-id'];
+  if (conversationId) {
+    return {
+      session_id: 'conv_' + conversationId,
+      session_type: 'conversation',
+    };
+  }
+
+  // 6. IP-based session (browser widget)
   const ip = req.ip || req.socket?.remoteAddress;
   if (ip && ip !== '::1' && ip !== '127.0.0.1') {
     return {
@@ -145,7 +154,7 @@ function getSessionId(req, body) {
     };
   }
 
-  // 6. Generate unique session ID (fallback for hidden numbers)
+  // 7. Generate unique session ID (fallback for hidden numbers)
   return {
     session_id: generateSessionId(),
     session_type: 'generated',

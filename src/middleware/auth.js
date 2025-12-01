@@ -15,7 +15,7 @@ function apiKeyAuth(req, res, next) {
   }
 
   // Check for API key in header
-  const providedKey = req.headers['x-api-key'];
+  const providedKey = req.headers['bridge-key'];
 
   if (!providedKey) {
     logger.warn({
@@ -59,7 +59,7 @@ function optionalApiKeyAuth(req, res, next) {
     return next();
   }
 
-  const providedKey = req.headers['x-api-key'];
+  const providedKey = req.headers['bridge-key'];
   if (providedKey) {
     const validKeys = apiKey.split(',').map(function (k) {
       return k.trim();
@@ -116,7 +116,7 @@ function extractWebSocketToken(req) {
   }
 
   // Check headers
-  const headerToken = req.headers['x-ws-token'] || req.headers['authorization'];
+  const headerToken = req.headers['ws-token'] || req.headers['authorization'];
   if (headerToken) {
     // Handle "Bearer <token>" format
     if (headerToken.startsWith('Bearer ')) {
