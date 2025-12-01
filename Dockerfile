@@ -1,57 +1,31 @@
-# AGY Voice Bridge - Multi-stage Dockerfile
-# Optimized for production deployment
+# Working Dockerfile for Vapi-RingCentral Bridge
+FROM node:20-alpine
 
-# =============================================================================
-# Stage 1: Dependencies
-# =============================================================================
-FROM node:20-alpine AS deps
-
+# Create app directory
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
 
-# Install production dependencies only
-RUN npm ci --only=production && npm cache clean --force
+# Install all dependencies (including dev for build)
+RUN npm install && npm cache clean --force
 
-# =============================================================================
-# Stage 2: Production
-# =============================================================================
-FROM node:20-alpine AS production
+# Copy source code and build
+COPY . .
 
-# Add labels for container registry
-LABEL org.opencontainers.image.title="AGY Voice Bridge"
-LABEL org.opencontainers.image.description="Voice-to-LLM bridge for trucking dispatch"
-LABEL org.opencontainers.image.version="5.9.0"
+# Clean up dev dependencies after build
+RUN npm prune --production && npm cache clean --force
 
-# Create non-root user for security
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nodejs -u 1001
-
-WORKDIR /app
-
-# Copy dependencies from deps stage
-COPY --from=deps /app/node_modules ./node_modules
-
-# Copy application code
-COPY --chown=nodejs:nodejs . .
-
-# Remove development files
-RUN rm -rf __tests__ src/**/__tests__ .eslintrc.json .prettierrc jest.config.js
-
-# Set environment
+# Set production environment
 ENV NODE_ENV=production
-ENV PORT=3000
+ENV LOG_LEVEL=error
 
 # Expose port
 EXPOSE 3000
 
-# Switch to non-root user
-USER nodejs
-
-# Health check
+# Add healthcheck for Cloud Run
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/health || exit 1
+  CMD node -e "require('http').get('http://localhost:3000/api', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })"
 
-# Start application
-CMD ["node", "index.js"]
+# Run the application
+CMD ["npm","start"]
