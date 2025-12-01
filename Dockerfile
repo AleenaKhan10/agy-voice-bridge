@@ -55,29 +55,3 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 
 # Start application
 CMD ["node", "index.js"]
-
-# =============================================================================
-# Stage 3: Development (optional)
-# =============================================================================
-FROM node:20-alpine AS development
-
-WORKDIR /app
-
-# Copy package files
-COPY package*.json ./
-
-# Install all dependencies including dev
-RUN npm ci
-
-# Copy application code
-COPY . .
-
-# Set environment
-ENV NODE_ENV=development
-ENV PORT=3000
-
-# Expose port
-EXPOSE 3000
-
-# Start with watch mode
-CMD ["npm", "run", "dev"]
