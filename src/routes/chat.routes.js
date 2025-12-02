@@ -87,6 +87,7 @@ router.post(
       driver_id: driverId,
       message: userMsg.substring(0, 100),
       redis_ms: redisTime,
+      messages: messages,
     });
 
     // Track active call with session
@@ -148,6 +149,7 @@ router.post(
         caller_id: callerId,
         driver_id: driverId,
         latency_ms: totalTime,
+        message: fullResp,
       });
 
       if (isUserEnding(userMsg)) {
@@ -173,6 +175,7 @@ router.post(
         caller_id: callerId,
         driver_id: driverId,
         latency_ms: totalTime,
+        message: assistantMsg,
       });
 
       if (isUserEnding(userMsg)) {
