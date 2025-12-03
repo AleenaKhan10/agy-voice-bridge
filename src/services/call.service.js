@@ -76,7 +76,7 @@ function resetInactivityTimer(callerId) {
   inactivityTimers.set(
     callerId,
     setTimeout(function () {
-      handleCallCompletion(callerId, 'inactivity');
+      // handleCallCompletion(callerId, 'inactivity');
     }, CONFIG.INACTIVITY_TIMEOUT_MS)
   );
 }
@@ -89,7 +89,7 @@ function resetInactivityTimer(callerId) {
 function scheduleCallCompletion(callerId, reason) {
   reason = reason || 'user_ended';
   setTimeout(function () {
-    handleCallCompletion(callerId, reason);
+    // handleCallCompletion(callerId, reason);
   }, CONFIG.COMPLETION_DELAY_MS);
 }
 
