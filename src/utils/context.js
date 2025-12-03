@@ -60,15 +60,14 @@ function formatViolationContext(driverContext) {
  * @param {Object} memory - Caller memory
  * @param {string} vectorResults - Vector search results
  * @param {Object} tripData - Trip data
- * @param {Object} driverContext - Driver context
  * @returns {string}
  */
-function buildContext(memory, vectorResults, tripData, driverContext) {
+function buildContext(memory, vectorResults, tripData) {
   let ctx = '';
 
-  if (driverContext?.violations?.length) {
-    ctx += formatViolationContext(driverContext);
-  }
+  // if (driverContext?.violations?.length) {
+  //   ctx += formatViolationContext(driverContext);
+  // }
 
   if (tripData) {
     ctx += formatTripContext(tripData) + '\n\n';

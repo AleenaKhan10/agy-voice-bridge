@@ -36,7 +36,7 @@ app.use(cors());
 app.use(express.json());
 
 // API Key authentication (skipped if API_KEY not set)
-app.use(apiKeyAuth);
+// app.use(apiKeyAuth);
 
 // Routes
 app.use(chatRoutes);

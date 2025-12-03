@@ -6,15 +6,6 @@
  * @returns {Object|null} Driver context
  */
 function extractDriverContext(body) {
-  if (body.driver_id) {
-    return {
-      driverId: body.driver_id,
-      driverName: body.driver_name || null,
-      callType: body.call_type || 'general',
-      violations: body.violations || [],
-      customRules: body.custom_rules || '',
-    };
-  }
 
   if (body.drivers && body.drivers.length > 0) {
     const d = body.drivers[0];
@@ -38,18 +29,7 @@ function extractDriverContext(body) {
  * @returns {string} Caller ID
  */
 function getCallerId(req, body) {
-  const driverContext = extractDriverContext(body);
-  if (driverContext?.phoneNumber) {
-    return driverContext.phoneNumber.replace(/\D/g, '');
-  }
-  return (
-    body?.caller_id ||
-    body?.conversation_id ||
-    req.headers['x-conversation-id'] ||
-    req.headers['x-caller-id'] ||
-    req.ip ||
-    'unknown'
-  );
+  return req.headers['x-caller-id'] || req.ip || 'unknown';
 }
 
 /**
@@ -114,29 +94,8 @@ function generateSessionId() {
  * @returns {Object} Session info { session_id, session_type }
  */
 function getSessionId(req, body) {
-  const driverContext = extractDriverContext(body);
-
-  // 1. Phone call with visible caller ID
-  if (driverContext?.phoneNumber) {
-    const phone = driverContext.phoneNumber.replace(/\D/g, '');
-    if (phone && phone.length >= 10) {
-      return {
-        session_id: 'phone_' + phone,
-        session_type: 'phone_call',
-      };
-    }
-  }
-
-  // 2. Explicit session_id provided
-  if (body?.session_id) {
-    return {
-      session_id: body.session_id,
-      session_type: 'explicit',
-    };
-  }
-
-  // 3. Call SID (from Vapi or other platforms)
-  const callSid = req.headers['x-call-sid'] || body?.call_sid;
+  // 1. Call SID (from Vapi or other platforms)
+  const callSid = req.headers['x-call-sid'];
   if (callSid) {
     return {
       session_id: callSid,
@@ -144,8 +103,8 @@ function getSessionId(req, body) {
     };
   }
 
-  // 4. Caller ID from body/headers (may be IP-based for widgets)
-  const callerId = body?.caller_id || req.headers['x-caller-id'];
+  // 2. Caller ID from body/headers (may be IP-based for widgets)
+  const callerId = req.headers['x-caller-id'];
   if (callerId) {
     // Check if it looks like a phone number
     const digits = callerId.replace(/\D/g, '');
@@ -161,8 +120,8 @@ function getSessionId(req, body) {
     };
   }
 
-  // 5. Conversation ID (from Vapi or other platforms)
-  const conversationId = body?.conversation_id || req.headers['x-conversation-id'];
+  // 3. Conversation ID (from Vapi or other platforms)
+  const conversationId = req.headers['x-conversation-id'];
   if (conversationId) {
     return {
       session_id: 'conv_' + conversationId,
@@ -170,7 +129,7 @@ function getSessionId(req, body) {
     };
   }
 
-  // 6. IP-based session (browser widget)
+  // 4. IP-based session (browser widget)
   const ip = req.ip || req.socket?.remoteAddress;
   if (ip && ip !== '::1' && ip !== '127.0.0.1') {
     return {
@@ -179,7 +138,7 @@ function getSessionId(req, body) {
     };
   }
 
-  // 7. Generate unique session ID (fallback for hidden numbers)
+  // 5. Generate unique session ID (fallback for hidden numbers)
   return {
     session_id: generateSessionId(),
     session_type: 'generated',
