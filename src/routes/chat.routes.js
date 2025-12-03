@@ -40,16 +40,14 @@ router.post(
     const messages = req.body.messages;
     const stream = req.body.stream;
     const start = Date.now();
-    const callerId = getCallerId(req, req.body);
-    const driverContext = extractDriverContext(req.body);
+    const callerId = getCallerId(req, req.body); // mobile number of the driver(need to review for inbound)
     const sessionInfo = getSessionId(req, req.body);
 
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
-    const driverIdFromContext = driverContext ? driverContext.driverId : null;
     // Allow upstream to pass driver id via header `x-driver-id`
     const headerDriverId = req.headers?.['x-driver-id'] || req.headers?.['X-Driver-Id'] || null;
-    const driverId = driverIdFromContext || headerDriverId || (memory ? memory.driver_id : null);
+    const driverId = headerDriverId || (memory ? memory.driver_id : null);
     const tripData = driverId ? await loadTripData(driverId) : null;
     const redisTime = Date.now() - t0;
 
@@ -98,7 +96,7 @@ router.post(
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
 
-    const context = buildContext(memory, vectorResults, tripData, driverContext);
+    const context = buildContext(memory, vectorResults, tripData);
     const gptMessages = messages.slice();
     let sysIdx = -1;
     for (let i = 0; i < gptMessages.length; i++) {
@@ -154,9 +152,9 @@ router.post(
         message: fullResp,
       });
 
-      if (isUserEnding(userMsg)) {
-        scheduleCallCompletion(callerId, 'user_ended');
-      }
+      // if (isUserEnding(userMsg)) {
+      //   scheduleCallCompletion(callerId, 'user_ended');
+      // }
       log.info(
         { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: true },
         'Chat completed'
@@ -180,9 +178,9 @@ router.post(
         message: assistantMsg,
       });
 
-      if (isUserEnding(userMsg)) {
-        scheduleCallCompletion(callerId, 'user_ended');
-      }
+      // if (isUserEnding(userMsg)) {
+      //   scheduleCallCompletion(callerId, 'user_ended');
+      // }
       log.info(
         { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: false },
         'Chat completed'
@@ -203,10 +201,21 @@ router.post(
  * POST /call/end
  * Webhook for call completion
  */
+/** phone_call: {
+  direction: 'outbound',
+  phone_number_id: 'phnum_5601kady6emcepp9y1tzbs86kf4q',
+  agent_number: '+12196541054',
+  external_number: '+13178006318',
+  type: 'twilio',
+  stream_sid: 'MZd0db13786c1444b5c3e929706f5a3a92',
+  call_sid: 'CA6ed5e4b90f8dbaa0f487e0ceb3268acf'
+} */
 router.post(
   '/call/end',
   asyncHandler(async function (req, res) {
-    const callerId = getCallerId(req, req.body);
+    console.log(req.body, req.headers, req.body?.data?.metadata?.phone_call?.external_number, 'call end webhook received');
+    // used for outbound only
+    const callerId = req.body?.data?.metadata?.phone_call?.external_number || getCallerId(req, req.body);
     log.info({ caller_id: callerId }, 'Call end webhook received');
     await handleCallCompletion(callerId, 'webhook');
     res.json({ success: true });
