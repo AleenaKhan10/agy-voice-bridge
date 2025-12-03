@@ -142,6 +142,15 @@ describe('driver', () => {
       expect(getDriverId({}, {})).toBe(null);
       expect(getDriverId({}, null)).toBe(null);
     });
+
+    it('should extract driver ID from x-driver-id header when called with req', () => {
+      const req = { headers: { 'x-driver-id': 'HDR123' } };
+      const body = {};
+      const memory = { driver_id: 'D200' };
+
+      // call signature: getDriverId(req, body, memory)
+      expect(getDriverId(req, body, memory)).toBe('HDR123');
+    });
   });
 
   describe('generateSessionId', () => {

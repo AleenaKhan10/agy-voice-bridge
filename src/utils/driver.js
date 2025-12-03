@@ -58,9 +58,34 @@ function getCallerId(req, body) {
  * @param {Object} memory - Caller memory
  * @returns {string|null} Driver ID
  */
-function getDriverId(body, memory) {
+function getDriverId() {
+  // Support two call signatures for backwards compatibility:
+  // 1. getDriverId(body, memory)
+  // 2. getDriverId(req, body, memory) -> reads req.headers['x-driver-id']
+  let req = null;
+  let body = {};
+  let memory = null;
+
+  if (arguments.length === 0) return null;
+
+  if (arguments[0] && typeof arguments[0] === 'object' && arguments[0].headers) {
+    // Called as getDriverId(req, body, memory)
+    req = arguments[0];
+    body = arguments[1] || {};
+    memory = arguments[2] || null;
+  } else {
+    // Called as getDriverId(body, memory)
+    body = arguments[0] || {};
+    memory = arguments[1] || null;
+  }
+
   const driverContext = extractDriverContext(body);
   if (driverContext?.driverId) return driverContext.driverId;
+
+  // Prefer explicit header if provided by upstream (e.g., x-driver-id)
+  const headerDriverId = req?.headers?.['x-driver-id'] || req?.headers?.['X-Driver-Id'] || null;
+  if (headerDriverId) return headerDriverId;
+
   if (memory?.driver_id) return memory.driver_id;
   return null;
 }
