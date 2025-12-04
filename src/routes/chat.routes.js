@@ -42,6 +42,7 @@ router.post(
     const start = Date.now();
     const callerId = getCallerId(req, req.body); // mobile number of the driver(need to review for inbound)
     const sessionInfo = getSessionId(req, req.body);
+    const driverContext = extractDriverContext(req.body); // Extract driver details from request body
 
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
@@ -79,12 +80,18 @@ router.post(
       'Chat request received'
     );
 
-    // Broadcast request with session info
+    // Broadcast request with session info and driver details
     broadcast('request', {
       session_id: sessionInfo.session_id,
       session_type: sessionInfo.session_type,
       caller_id: callerId,
       driver_id: driverId,
+      driver_name: driverContext?.driverName || null,
+      phone_number: driverContext?.phoneNumber || callerId,
+      call_type: driverContext?.callType || 'general',
+      violations: driverContext?.violations || null,
+      custom_rules: driverContext?.customRules || null,
+      trip_id: tripId,
       message: userMsg.substring(0, 100),
       redis_ms: redisTime,
       messages: messages,
@@ -142,14 +149,17 @@ router.post(
       const totalTime = Date.now() - start;
       storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
 
-      // Broadcast response with session info
+      // Broadcast response with session info and driver details
       broadcast('response', {
         session_id: sessionInfo.session_id,
         session_type: sessionInfo.session_type,
         caller_id: callerId,
         driver_id: driverId,
+        driver_name: driverContext?.driverName || null,
+        phone_number: driverContext?.phoneNumber || callerId,
         latency_ms: totalTime,
         message: fullResp,
+        messages: gptMessages,
       });
 
       // if (isUserEnding(userMsg)) {
@@ -174,8 +184,11 @@ router.post(
         session_type: sessionInfo.session_type,
         caller_id: callerId,
         driver_id: driverId,
+        driver_name: driverContext?.driverName || null,
+        phone_number: driverContext?.phoneNumber || callerId,
         latency_ms: totalTime,
         message: assistantMsg,
+        messages: gptMessages,
       });
 
       // if (isUserEnding(userMsg)) {

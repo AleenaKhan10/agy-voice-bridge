@@ -105,6 +105,37 @@
       50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.8); }
       100% { box-shadow: 0 0 0 rgba(34, 197, 94, 0); }
     }
+    
+    .clickable-event {
+      cursor: pointer;
+      transition: all 0.2s ease;
+      padding: 4px 6px;
+      border-radius: 4px;
+    }
+    .clickable-event:hover {
+      background-color: rgba(148, 163, 184, 0.1);
+      transform: translateX(2px);
+    }
+    
+    .message-bubble {
+      animation: messageFade 0.3s ease-out;
+    }
+    @keyframes messageFade {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .detail-card {
+      animation: cardSlide 0.3s ease-out;
+    }
+    @keyframes cardSlide {
+      from { opacity: 0; transform: translateX(-10px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    
+    .tab-content {
+      animation: fadeIn 0.2s ease-out;
+    }
   </style>
 </head>
 <body class="text-white min-h-screen p-6">
@@ -216,7 +247,7 @@
         <circle cx="595" cy="52" r="5" fill="#22c55e" class="pulse-dot"/>
         <text x="530" y="70" fill="#2dd4bf" font-size="14" font-weight="700" text-anchor="middle">AGY Bridge</text>
         <text x="530" y="87" fill="#64748b" font-size="10" text-anchor="middle">v5.9.0 · Cloud Run</text>
-        <text x="530" y="102" fill="#94a3b8" font-size="9" text-anchor="middle">WebSocket Enabled</text>
+        <text x="530" y="102" fill="#94a3b8" font-size="9" text-anchor="middle">Headers: x-driver-id</text>
         
         <!-- WebSocket Dashboard -->
         <rect x="680" y="45" width="160" height="55" rx="8" fill="#1e293b" stroke="#a855f7" stroke-width="1.5"/>
@@ -303,6 +334,82 @@
       </svg>
     </div>
     
+    <!-- Call Details Panel (Hidden by default, shown on call select) -->
+    <div id="callDetailsPanel" class="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 mb-6 hidden fade-in">
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="text-xl font-semibold">📞 Call Details</h2>
+        <button onclick="closeCallDetails()" class="text-slate-400 hover:text-white transition-colors">
+          <span class="text-xl">✕</span>
+        </button>
+      </div>
+      
+      <!-- Call Header Info -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+        <div class="bg-slate-800/50 rounded-lg p-3 border border-slate-700">
+          <p class="text-xs text-slate-500 mb-1">Caller ID</p>
+          <p id="callDetailCallerID" class="font-mono text-sm text-blue-400">-</p>
+        </div>
+        <div class="bg-slate-800/50 rounded-lg p-3 border border-slate-700">
+          <p class="text-xs text-slate-500 mb-1">Driver ID</p>
+          <p id="callDetailDriverID" class="font-mono text-sm text-green-400">-</p>
+        </div>
+        <div class="bg-slate-800/50 rounded-lg p-3 border border-slate-700">
+          <p class="text-xs text-slate-500 mb-1">Session ID</p>
+          <p id="callDetailSessionID" class="font-mono text-sm text-purple-400 truncate">-</p>
+        </div>
+        <div class="bg-slate-800/50 rounded-lg p-3 border border-slate-700">
+          <p class="text-xs text-slate-500 mb-1">Duration</p>
+          <p id="callDetailDuration" class="font-mono text-sm text-amber-400">0s</p>
+        </div>
+      </div>
+      
+      <!-- Tabbed Content -->
+      <div class="mb-6">
+        <div class="flex gap-2 border-b border-slate-700 mb-4">
+          <button onclick="switchCallTab('messages')" id="tab-messages" class="px-4 py-2 text-sm font-medium border-b-2 border-blue-500 text-blue-400 transition-colors">
+            💬 Messages
+          </button>
+          <button onclick="switchCallTab('driver')" id="tab-driver" class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white transition-colors">
+            👤 Driver Details
+          </button>
+          <button onclick="switchCallTab('trip')" id="tab-trip" class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white transition-colors">
+            🚛 Trip Details
+          </button>
+          <button onclick="switchCallTab('raw')" id="tab-raw" class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white transition-colors">
+            📋 Raw Data
+          </button>
+        </div>
+        
+        <!-- Messages Tab -->
+        <div id="tab-content-messages" class="tab-content">
+          <div id="messagesContainer" class="space-y-3 max-h-96 overflow-y-auto">
+            <p class="text-slate-500 text-center py-4">No messages yet...</p>
+          </div>
+        </div>
+        
+        <!-- Driver Tab -->
+        <div id="tab-content-driver" class="tab-content hidden">
+          <div id="driverContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <p class="text-slate-500 col-span-2 text-center py-4">No driver data...</p>
+          </div>
+        </div>
+        
+        <!-- Trip Tab -->
+        <div id="tab-content-trip" class="tab-content hidden">
+          <div id="tripContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <p class="text-slate-500 col-span-2 text-center py-4">No trip data...</p>
+          </div>
+        </div>
+        
+        <!-- Raw Data Tab -->
+        <div id="tab-content-raw" class="tab-content hidden">
+          <div class="bg-slate-950 rounded-lg p-4 border border-slate-700">
+            <pre id="rawDataContainer" class="text-xs text-slate-400 font-mono overflow-x-auto max-h-96 overflow-y-auto whitespace-pre-wrap break-words">No raw data...</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    
     <!-- Main Content Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
       
@@ -320,11 +427,17 @@
             Connecting to WebSocket...
           </div>
         </div>
+        <p class="text-xs text-slate-600 mt-2">💡 Click on any [REQ] or [DONE] event to view call details</p>
       </div>
       
       <!-- Memory Extraction Pipeline -->
       <div class="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
         <h2 class="text-lg font-semibold mb-4">Memory Extraction Pipeline</h2>
+        
+        <div class="mb-4 bg-cyan-500/10 border border-cyan-500/30 rounded-lg p-3">
+          <p class="text-xs text-cyan-400 font-medium mb-1">✨ NEW: x-driver-id Header Support</p>
+          <p class="text-xs text-slate-400">Upstream services (ElevenLabs, Vapi, etc.) can now pass driver ID via <code class="bg-slate-900 px-1 py-0.5 rounded text-cyan-300">x-driver-id</code> header</p>
+        </div>
         
         <div class="space-y-3">
           <div class="flex items-center gap-3">
@@ -494,6 +607,8 @@
     let ws = null;
     let reconnectAttempts = 0;
     let stats = { active: 0, total: 0, memories: 0, skipped: 0, latencies: [] };
+    let callSessions = new Map(); // Store call data by callerId
+    let currentCallId = null;
     
     // DOM Elements
     const elements = {
@@ -591,12 +706,17 @@
         case 'request':
           stats.total++;
           stats.active++;
+          initializeCallSession(data);
           addLogEvent('request', data);
+          break;
+        case 'header_driver_id':
+          addLogEvent('header_driver_id', data);
           break;
         case 'response':
           stats.active = Math.max(0, stats.active - 1);
           stats.latencies.push(data.latency_ms);
           if (stats.latencies.length > 100) stats.latencies.shift();
+          storeResponseData(data);
           addLogEvent('response', data);
           break;
         case 'call_complete':
@@ -630,19 +750,252 @@
       updateStats();
     }
     
+    function initializeCallSession(data) {
+      const callerId = data.caller_id || data.session_id;
+      if (!callSessions.has(callerId)) {
+        // Extract driver details from the request data
+        const driverInfo = extractDriverInfo(data);
+        
+        // Get user message from the request if available
+        let userMessage = '';
+        if (data.messages && Array.isArray(data.messages)) {
+          for (let i = data.messages.length - 1; i >= 0; i--) {
+            if (data.messages[i].role === 'user') {
+              userMessage = data.messages[i].content;
+              break;
+            }
+          }
+        }
+        
+        callSessions.set(callerId, {
+          caller_id: data.caller_id,
+          driver_id: data.driver_id,
+          session_id: data.session_id,
+          session_type: data.session_type,
+          started: Date.now(),
+          messages: userMessage ? [{ role: 'user', content: userMessage }] : [],
+          last_request: null,
+          last_response: null,
+          trip_data: null,
+          driver_data: driverInfo,
+          trip_info: {
+            trip_id: data.trip_id || null,
+            pickup_location: data.pickup_location || null,
+            delivery_location: data.delivery_location || null,
+            status: data.status || null
+          },
+          metadata: data,
+          raw_data: JSON.stringify(data, null, 2)
+        });
+      }
+    }
+    
+    function extractDriverInfo(data) {
+      return {
+        driver_id: data.driver_id || null,
+        phone_number: data.phone_number || data.caller_id || null,
+        driver_name: data.driver_name || null,
+        call_type: data.call_type || 'general',
+        violations: data.violations || null,
+        custom_rules: data.custom_rules || null
+      };
+    }
+    
+    function storeResponseData(data) {
+      const callerId = data.caller_id || data.session_id;
+      if (callSessions.has(callerId)) {
+        const session = callSessions.get(callerId);
+        session.last_response = {
+          content: data.message,
+          latency: data.latency_ms,
+          timestamp: new Date().toISOString()
+        };
+        session.driver_id = data.driver_id || session.driver_id;
+        
+        // Filter out system messages and keep only user/assistant messages
+        let conversationMessages = [];
+        if (data.messages && Array.isArray(data.messages)) {
+          conversationMessages = data.messages.filter(msg => msg.role !== 'system');
+        }
+        
+        // If we have filtered messages, use them. Otherwise, add the response to existing messages
+        if (conversationMessages.length > 0) {
+          session.messages = conversationMessages;
+        } else {
+          // Add assistant response to the messages array
+          if (data.message) {
+            session.messages.push({
+              role: 'assistant',
+              content: data.message
+            });
+          }
+        }
+        
+        // Store raw data for debugging
+        session.raw_data = JSON.stringify({
+          caller_id: session.caller_id,
+          driver_id: session.driver_id,
+          session_id: session.session_id,
+          driver_data: session.driver_data,
+          trip_info: session.trip_info,
+          last_response: session.last_response,
+          messages_count: session.messages.length,
+          messages: session.messages
+        }, null, 2);
+      }
+    }
+    
+    function updateCallDetail(callerId) {
+      if (!callSessions.has(callerId)) return;
+      
+      const session = callSessions.get(callerId);
+      const duration = Math.round((Date.now() - session.started) / 1000);
+      
+      document.getElementById('callDetailCallerID').textContent = callerId.slice(-12) || '-';
+      document.getElementById('callDetailDriverID').textContent = session.driver_id || '-';
+      document.getElementById('callDetailSessionID').textContent = session.session_id || '-';
+      document.getElementById('callDetailDuration').textContent = duration + 's';
+      
+      populateMessagesTab(session);
+      populateDriverTab(session);
+      populateTripTab(session);
+      populateRawTab(session);
+    }
+    
+    function populateMessagesTab(session) {
+      const container = document.getElementById('messagesContainer');
+      container.innerHTML = '';
+      
+      if (!session.messages || session.messages.length === 0) {
+        container.innerHTML = '<p class="text-slate-500 text-center py-4">No messages yet...</p>';
+        return;
+      }
+      
+      session.messages.forEach(msg => {
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message-bubble p-3 rounded-lg border ${msg.role === 'user' ? 'bg-blue-500/10 border-blue-500/30' : 'bg-green-500/10 border-green-500/30'}`;
+        
+        const roleColor = msg.role === 'user' ? 'text-blue-400' : 'text-green-400';
+        const roleLabel = msg.role === 'user' ? '👤 Driver' : '🤖 Agent';
+        
+        msgDiv.innerHTML = `
+          <p class="text-xs font-medium ${roleColor} mb-1">${roleLabel}</p>
+          <p class="text-sm text-slate-200 leading-relaxed break-words">${escapeHtml(msg.content || '').substring(0, 500)}</p>
+        `;
+        container.appendChild(msgDiv);
+      });
+    }
+    
+    function populateDriverTab(session) {
+      const container = document.getElementById('driverContainer');
+      container.innerHTML = '';
+      
+      // Use driver_data object that we populated during initialization
+      const driver = session.driver_data || {};
+      
+      if (!driver.driver_id && !session.driver_id) {
+        container.innerHTML = '<p class="text-slate-500 col-span-2 text-center py-4">No driver data...</p>';
+        return;
+      }
+      
+      const fields = [
+        { label: 'Driver ID', value: driver.driver_id || session.driver_id || '-', color: 'green' },
+        { label: 'Phone Number', value: driver.phone_number || '-', color: 'blue' },
+        { label: 'Driver Name', value: driver.driver_name || '-', color: 'purple' },
+        { label: 'Call Type', value: driver.call_type || 'general', color: 'amber' },
+        { label: 'Violations', value: driver.violations ? 'Yes' : 'No', color: 'red' },
+        { label: 'Custom Rules', value: driver.custom_rules ? 'Yes' : 'No', color: 'indigo' }
+      ];
+      
+      fields.forEach(field => {
+        const card = document.createElement('div');
+        card.className = `detail-card bg-${field.color}-500/10 border border-${field.color}-500/30 rounded-lg p-3`;
+        card.innerHTML = `
+          <p class="text-xs text-slate-500 mb-1">${field.label}</p>
+          <p class="font-mono text-sm text-${field.color}-400 break-all">${field.value}</p>
+        `;
+        container.appendChild(card);
+      });
+    }
+    
+    function populateTripTab(session) {
+      const container = document.getElementById('tripContainer');
+      container.innerHTML = '';
+      
+      // Use trip_info object that we populated during initialization
+      const trip = session.trip_info || {};
+      
+      if (!trip.trip_id && !session.last_request?.trip_id) {
+        container.innerHTML = '<p class="text-slate-500 col-span-2 text-center py-4">No trip data...</p>';
+        return;
+      }
+      
+      const fields = [
+        { label: 'Trip ID', value: trip.trip_id || session.last_request?.trip_id || '-', color: 'teal' },
+        { label: 'Status', value: trip.status || 'In Progress', color: 'green' },
+        { label: 'Pickup Location', value: trip.pickup_location || '-', color: 'blue' },
+        { label: 'Delivery Location', value: trip.delivery_location || '-', color: 'orange' }
+      ];
+      
+      fields.forEach(field => {
+        const card = document.createElement('div');
+        card.className = `detail-card bg-${field.color}-500/10 border border-${field.color}-500/30 rounded-lg p-3`;
+        card.innerHTML = `
+          <p class="text-xs text-slate-500 mb-1">${field.label}</p>
+          <p class="font-mono text-sm text-${field.color}-400 break-all">${field.value}</p>
+        `;
+        container.appendChild(card);
+      });
+    }
+    
+    function populateRawTab(session) {
+      const container = document.getElementById('rawDataContainer');
+      const rawData = JSON.stringify({
+        caller_id: session.caller_id,
+        driver_id: session.driver_id,
+        session_id: session.session_id,
+        session_type: session.session_type,
+        started: new Date(session.started).toISOString(),
+        duration_ms: Date.now() - session.started,
+        driver_data: session.driver_data,
+        trip_info: session.trip_info,
+        last_response: session.last_response ? { ...session.last_response, content: session.last_response.content.substring(0, 200) + '...' } : null,
+        messages_count: session.messages?.length || 0
+      }, null, 2);
+      
+      container.textContent = rawData;
+    }
+    
+    function escapeHtml(text) {
+      const map = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;'
+      };
+      return text.replace(/[&<>"']/g, m => map[m]);
+    }
+    
     // Log Events
     function addLogEvent(type, data) {
       const time = formatTime(new Date());
       let html = '';
+      let clickableCallerId = null;
       
       switch (type) {
         case 'system':
           html = '<span class="text-slate-600">' + time + '</span> <span class="text-slate-400">' + data.message + '</span>';
           break;
         case 'request':
-          html = '<span class="text-slate-600">' + time + '</span> <span class="text-blue-400">[REQ]</span> ' + (data.message || '') + ' ' + (data.driver_id ? '<span class="text-green-400">✓' + data.driver_id + '</span>' : '') + ' <span class="text-slate-600">[' + data.redis_ms + 'ms]</span>';
+          clickableCallerId = data.caller_id || data.session_id;
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-blue-400">[REQ]</span> ' + (data.message || '') + ' ' + (data.driver_id ? '<span class="text-green-400">✓' + data.driver_id + '</span>' : '') + ' ' + (data.driver_id_source ? '<span class="text-slate-600 text-xs">(' + data.driver_id_source + ')</span>' : '') + ' <span class="text-slate-600">[' + data.redis_ms + 'ms]</span>';
+          break;
+        case 'header_driver_id':
+          html = '<span class="text-slate-600">' + time + '</span> <span class="text-cyan-400">[HEADER]</span> x-driver-id: <span class="text-cyan-400 font-mono">' + (data.driver_id || '-') + '</span> <span class="text-slate-600 text-xs">(from ' + (data.source || 'upstream') + ')</span>';
           break;
         case 'response':
+          clickableCallerId = data.caller_id || data.session_id;
           html = '<span class="text-slate-600">' + time + '</span> <span class="text-green-400">[DONE]</span> ' + (data.driver_id || '') + ' <span class="text-amber-400">' + data.latency_ms + 'ms</span>';
           break;
         case 'call_complete':
@@ -665,6 +1018,13 @@
       
       var div = document.createElement('div');
       div.className = 'py-0.5 slide-in';
+      if (clickableCallerId) {
+        div.className += ' clickable-event';
+        div.onclick = function(e) {
+          e.stopPropagation();
+          openCallDetails(clickableCallerId);
+        };
+      }
       div.innerHTML = html;
       
       var placeholder = elements.eventLog.querySelector('.text-center');
@@ -679,6 +1039,47 @@
     
     function clearLog() {
       elements.eventLog.innerHTML = '<div class="text-slate-500 text-center py-6">Log cleared</div>';
+    }
+    
+    function openCallDetails(callerId) {
+      currentCallId = callerId;
+      updateCallDetail(callerId);
+      document.getElementById('callDetailsPanel').classList.remove('hidden');
+      switchCallTab('messages');
+      document.getElementById('callDetailsPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    
+    function closeCallDetails() {
+      document.getElementById('callDetailsPanel').classList.add('hidden');
+      currentCallId = null;
+    }
+    
+    function switchCallTab(tabName) {
+      // Hide all tabs
+      document.querySelectorAll('.tab-content').forEach(tab => {
+        tab.classList.add('hidden');
+      });
+      
+      // Remove active state from all tab buttons
+      document.querySelectorAll('[id^="tab-"]').forEach(btn => {
+        if (btn.id.startsWith('tab-') && !btn.id.startsWith('tab-content-')) {
+          btn.classList.remove('border-blue-500', 'text-blue-400');
+          btn.classList.add('border-transparent', 'text-slate-400');
+        }
+      });
+      
+      // Show selected tab
+      const tabContent = document.getElementById('tab-content-' + tabName);
+      if (tabContent) {
+        tabContent.classList.remove('hidden');
+      }
+      
+      // Activate tab button
+      const tabBtn = document.getElementById('tab-' + tabName);
+      if (tabBtn) {
+        tabBtn.classList.remove('border-transparent', 'text-slate-400');
+        tabBtn.classList.add('border-blue-500', 'text-blue-400');
+      }
     }
     
     function animateStep(step) {
@@ -764,6 +1165,51 @@
         trip_id: 'TR-0000137897-01',
         summary: 'Driver reported breakdown near receiver, repair completed, rolling again.'
       });
+    };
+    
+    window.testCall = function() {
+      const callerId = 'test_' + Date.now();
+      
+      // Simulate call request with full driver and trip data
+      handleEvent({
+        type: 'request',
+        caller_id: callerId,
+        driver_id: '252JASON',
+        driver_name: 'Jason Martinez',
+        phone_number: '+1-917-555-1234',
+        call_type: 'eta_check',
+        session_id: 'phone_9175551234',
+        session_type: 'phone_call',
+        trip_id: 'TR-0000137897-01',
+        pickup_location: 'New York, NY',
+        delivery_location: 'New Jersey, NJ',
+        status: 'In Transit',
+        redis_ms: 45,
+        violations: null,
+        custom_rules: 'High priority customer',
+        messages: [
+          { role: 'user', content: 'Hi, I need to check on my trip ETA' },
+          { role: 'assistant', content: 'Hello Jason! I can help you with that. Let me check your current trip status.' }
+        ]
+      });
+      
+      // Simulate response
+      setTimeout(() => {
+        handleEvent({
+          type: 'response',
+          caller_id: callerId,
+          driver_id: '252JASON',
+          session_id: 'phone_9175551234',
+          latency_ms: 2143,
+          message: 'Based on your current location and route, you should arrive at the destination by 3:45 PM. You are on schedule!',
+          messages: [
+            { role: 'user', content: 'Hi, I need to check on my trip ETA' },
+            { role: 'assistant', content: 'Hello Jason! I can help you with that. Let me check your current trip status.' },
+            { role: 'user', content: 'What is my ETA?' },
+            { role: 'assistant', content: 'Based on your current location and route, you should arrive at the destination by 3:45 PM. You are on schedule!' }
+          ]
+        });
+      }, 1000);
     };
     
     init();
