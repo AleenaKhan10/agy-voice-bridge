@@ -178,25 +178,29 @@ async function searchVectorStore(query, driverId) {
 /**
  * Create chat completion (streaming)
  * @param {Array} messages - Chat messages
+ * @param {Object} options - Additional OpenAI options (tools, temperature, etc.)
  * @returns {AsyncIterator}
  */
-async function createChatCompletionStream(messages) {
+async function createChatCompletionStream(messages, options = {}) {
   return openai.chat.completions.create({
     model: CONFIG.CHAT_MODEL,
     messages,
     stream: true,
+    ...options,
   });
 }
 
 /**
  * Create chat completion (non-streaming)
  * @param {Array} messages - Chat messages
+ * @param {Object} options - Additional OpenAI options (tools, temperature, etc.)
  * @returns {Promise<Object>}
  */
-async function createChatCompletion(messages) {
+async function createChatCompletion(messages, options = {}) {
   return openai.chat.completions.create({
     model: CONFIG.CHAT_MODEL,
     messages,
+    ...options,
   });
 }
 

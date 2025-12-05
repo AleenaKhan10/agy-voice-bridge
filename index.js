@@ -35,6 +35,19 @@ app.use(
 app.use(cors());
 app.use(express.json());
 
+// Handle double-encoded JSON from some providers (e.g., ElevenLabs)
+app.use(function (req, res, next) {
+  if (typeof req.body === 'string') {
+    try {
+      req.body = JSON.parse(req.body);
+      logger.debug({ url: req.url }, 'Parsed double-encoded JSON body');
+    } catch (err) {
+      logger.warn({ url: req.url, error: err.message }, 'Failed to parse string body as JSON');
+    }
+  }
+  next();
+});
+
 // API Key authentication (skipped if API_KEY not set)
 // app.use(apiKeyAuth);
 

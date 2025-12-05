@@ -44,6 +44,20 @@ router.post(
     const sessionInfo = getSessionId(req, req.body);
     const driverContext = extractDriverContext(req.body); // Extract driver details from request body
 
+    // Extract OpenAI parameters (tools, temperature, max_tokens, etc.)
+    const openaiOptions = {};
+    if (req.body.tools) openaiOptions.tools = req.body.tools;
+    if (req.body.tool_choice) openaiOptions.tool_choice = req.body.tool_choice;
+    if (req.body.parallel_tool_calls !== undefined) openaiOptions.parallel_tool_calls = req.body.parallel_tool_calls;
+    if (req.body.temperature !== undefined) openaiOptions.temperature = req.body.temperature;
+    // Convert max_tokens to max_completion_tokens for newer models
+    if (req.body.max_tokens) openaiOptions.max_completion_tokens = req.body.max_tokens;
+    if (req.body.max_completion_tokens) openaiOptions.max_completion_tokens = req.body.max_completion_tokens;
+    if (req.body.top_p !== undefined) openaiOptions.top_p = req.body.top_p;
+    if (req.body.frequency_penalty !== undefined) openaiOptions.frequency_penalty = req.body.frequency_penalty;
+    if (req.body.presence_penalty !== undefined) openaiOptions.presence_penalty = req.body.presence_penalty;
+    if (req.body.stream_options) openaiOptions.stream_options = req.body.stream_options;
+
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
     // Allow upstream to pass driver id via header `x-driver-id`
@@ -126,7 +140,7 @@ router.post(
       res.setHeader('Cache-Control', 'no-cache');
       res.flushHeaders();
 
-      const response = await createChatCompletionStream(gptMessages);
+      const response = await createChatCompletionStream(gptMessages, openaiOptions);
       let fullResp = '';
       let firstChunk = true;
 
@@ -140,7 +154,7 @@ router.post(
             ? chunk.choices[0].delta.content
             : '';
         fullResp += content;
-        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: content } }] }) + '\n\n');
+        res.write('data: ' + JSON.stringify(chunk) + '\n\n');
       }
 
       res.write('data: [DONE]\n\n');
@@ -170,7 +184,7 @@ router.post(
         'Chat completed'
       );
     } else {
-      const response = await createChatCompletion(gptMessages);
+      const response = await createChatCompletion(gptMessages, openaiOptions);
       const llmTime = Date.now() - t2;
       log.debug({ caller_id: callerId, llm_ms: llmTime }, 'LLM response');
       const assistantMsg = response.choices[0].message.content;
