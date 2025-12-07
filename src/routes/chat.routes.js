@@ -60,10 +60,12 @@ router.post(
 
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
+    console.log(memory?.sessions, memory?.driver_id, 'memory of the caller');
     // Allow upstream to pass driver id via header `x-driver-id`
     const headerDriverId = req.headers?.['x-driver-id'] || req.headers?.['X-Driver-Id'] || null;
     const driverId = headerDriverId || (memory ? memory.driver_id : null);
     const tripData = driverId ? await loadTripData(driverId) : null;
+    console.log(tripData, 'trip data');
     const redisTime = Date.now() - t0;
 
     let userMsg = '';
@@ -117,6 +119,7 @@ router.post(
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
 
+    console.log(vectorResults, 'vector results');
     const context = buildContext(memory, vectorResults, tripData);
     const gptMessages = messages.slice();
     let sysIdx = -1;
