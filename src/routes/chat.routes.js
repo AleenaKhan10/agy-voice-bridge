@@ -40,9 +40,10 @@ router.post(
     const messages = req.body.messages;
     const stream = req.body.stream;
     const start = Date.now();
-    const callerId = getCallerId(req, req.body); // mobile number of the driver(need to review for inbound)
+
+    const callerId = getCallerId(req, req.body);
     const sessionInfo = getSessionId(req, req.body);
-    const driverContext = extractDriverContext(req.body); // Extract driver details from request body
+    const driverContext = extractDriverContext(req.body);
 
     // Extract OpenAI parameters (tools, temperature, max_tokens, etc.)
     const openaiOptions = {};
@@ -60,12 +61,12 @@ router.post(
 
     const t0 = Date.now();
     const memory = await loadMemory(callerId);
-    console.log(memory?.sessions, memory?.driver_id, 'memory of the caller');
+
     // Allow upstream to pass driver id via header `x-driver-id`
     const headerDriverId = req.headers?.['x-driver-id'] || req.headers?.['X-Driver-Id'] || null;
     const driverId = headerDriverId || (memory ? memory.driver_id : null);
+
     const tripData = driverId ? await loadTripData(driverId) : null;
-    console.log(tripData, 'trip data');
     const redisTime = Date.now() - t0;
 
     let userMsg = '';
@@ -77,6 +78,13 @@ router.post(
     }
 
     let tripId = detectTripId(messages);
+
+    // Fallback 1: Get tripId from tripData (driver's current active trip)
+    if (!tripId && tripData?.tripId) {
+      tripId = tripData.tripId;
+    }
+
+    // Fallback 2: Get tripId from memory's last session
     if (!tripId && memory && memory.sessions && memory.sessions.length > 0) {
       const lastSession = memory.sessions[memory.sessions.length - 1];
       if (lastSession.trip_ids && lastSession.trip_ids.length > 0) {
@@ -119,7 +127,6 @@ router.post(
     const shouldSearchVector = needsVectorSearch(userMsg);
     const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
 
-    console.log(vectorResults, 'vector results');
     const context = buildContext(memory, vectorResults, tripData);
     const gptMessages = messages.slice();
     let sysIdx = -1;
@@ -164,6 +171,7 @@ router.post(
       res.end();
 
       const totalTime = Date.now() - start;
+
       storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
 
       // Broadcast response with session info and driver details
@@ -243,7 +251,6 @@ router.post(
 router.post(
   '/call/end',
   asyncHandler(async function (req, res) {
-    console.log(req.body, req.headers, req.body?.data?.metadata?.phone_call?.external_number, 'call end webhook received');
     // used for outbound only
     const callerId = req.body?.data?.metadata?.phone_call?.external_number || getCallerId(req, req.body);
     log.info({ caller_id: callerId }, 'Call end webhook received');

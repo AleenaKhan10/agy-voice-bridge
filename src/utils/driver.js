@@ -6,7 +6,6 @@
  * @returns {Object|null} Driver context
  */
 function extractDriverContext(body) {
-
   if (body.drivers && body.drivers.length > 0) {
     const d = body.drivers[0];
     return {
@@ -18,7 +17,6 @@ function extractDriverContext(body) {
       customRules: d.customRules || '',
     };
   }
-
   return null;
 }
 
@@ -29,7 +27,16 @@ function extractDriverContext(body) {
  * @returns {string} Caller ID
  */
 function getCallerId(req, body) {
-  return req.headers['x-caller-id'] || req.ip || 'unknown';
+  // Get raw caller ID from header
+  let rawCallerId = req.headers['x-caller-id'];
+
+  // Treat "None", "null", "undefined", empty string as invalid
+  if (!rawCallerId || rawCallerId === 'None' || rawCallerId === 'null' || rawCallerId === 'undefined') {
+    rawCallerId = null;
+  }
+
+  // Fallback priority: x-caller-id -> x-driver-id -> req.ip -> 'unknown'
+  return rawCallerId || req.headers['x-driver-id'] || req.ip || 'unknown';
 }
 
 /**

@@ -121,7 +121,9 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
  * @returns {Promise<Object|null>}
  */
 async function loadTripData(driverId) {
-  if (!driverId || !redisTripData) return null;
+  if (!driverId || !redisTripData) {
+    return null;
+  }
   try {
     const data = await redisTripData.get('driver_trip:' + driverId);
     if (data) {
