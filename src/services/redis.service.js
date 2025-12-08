@@ -4,10 +4,9 @@ const Redis = require('ioredis');
 const { ENV, CONFIG } = require('../config');
 const { logger } = require('./logger.service');
 
-// Memory Redis client
+// Memory Redis client - connect eagerly (no lazyConnect)
 const redis = new Redis(ENV.REDIS_URL, {
   maxRetriesPerRequest: 3,
-  lazyConnect: true,
 });
 
 redis.on('error', function (err) {
@@ -18,12 +17,11 @@ redis.on('connect', function () {
   logger.info('Redis memory connected');
 });
 
-// Trip data Redis client (optional)
+// Trip data Redis client (optional) - connect eagerly
 let redisTripData = null;
 if (ENV.REDIS_TRIP_URL) {
   redisTripData = new Redis(ENV.REDIS_TRIP_URL, {
     maxRetriesPerRequest: 3,
-    lazyConnect: true,
   });
 
   redisTripData.on('error', function (err) {
