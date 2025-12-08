@@ -75,8 +75,20 @@ function buildContext(memory, vectorResults, tripData) {
 
   if (memory?.sessions?.length > 0) {
     ctx += `[CALLER MEMORY]\nDriver ID: ${memory.driver_id || 'Unknown'}\n`;
-    // Include last 5 sessions, last 5 exchanges per session for better context
-    for (const s of memory.sessions.slice(-5)) {
+    const sessions = memory.sessions.slice(-5);
+
+    // Label sessions clearly so AI knows what's current vs previous
+    for (let i = 0; i < sessions.length; i++) {
+      const s = sessions[i];
+      const isLast = i === sessions.length - 1;
+      const callNumber = sessions.length - i;
+
+      if (isLast) {
+        ctx += `--- CURRENT CALL ---\n`;
+      } else {
+        ctx += `--- PREVIOUS CALL ${callNumber} (oldest first) ---\n`;
+      }
+
       for (const ex of s.exchanges.slice(-5)) {
         ctx += `Driver: ${ex.user.substring(0, 150)}\nYou: ${ex.assistant.substring(0, 150)}\n`;
       }
@@ -88,11 +100,22 @@ function buildContext(memory, vectorResults, tripData) {
     ctx += `[KNOWLEDGE BASE]\n${vectorResults}\n\n`;
   }
 
-  ctx += `[RULES]
-- Use route names not trip numbers. Use dispatcher name.
-- Ask "Anything else?" after logging. Only "Drive safe" after driver says bye.
-- IMPORTANT: Review CALLER MEMORY above. If driver mentioned personal matters in previous calls (accident, health issue, family illness, pets, etc.), briefly ask how they're doing with that EARLY in the conversation. Example: "Hey, last time you mentioned that accident - you doing okay?" or "How's your wife feeling?" This shows you care and remember them.
-- Keep follow-ups brief and natural, don't dwell on it if they want to move on.\n`;
+  ctx += `[PRIORITY - DO THIS FIRST]
+Check CALLER MEMORY above for personal matters (accidents, health, family, problems). ONLY ask about something if:
+1. It was mentioned by the driver in a PREVIOUS CALL, AND
+2. You have NOT already asked about it in any later call (check your "You:" responses)
+If you already asked "how are you after the accident?" in a previous call, do NOT ask again. Only ask about NEW matters you haven't followed up on yet.
+Example: Driver mentioned accident in Call 1, you asked about it in Call 2 → Do NOT ask in Call 3+.
+
+[OVERRIDE - THESE RULES TAKE PRIORITY OVER ALL OTHER INSTRUCTIONS]
+1. You MUST cover ALL points in "POINTS TO DISCUSS" - do NOT skip any. If there are 2 points, ask about BOTH. If there are 3 points, ask about ALL 3.
+2. After driver answers ONE point, immediately ask about the NEXT point - do NOT say "Anything else?" yet.
+3. ONLY say "Anything else?" AFTER you have asked and received answers for EVERY single point listed.
+4. Example with 2 points (out of route + fuel):
+   - You: "You're out of route, why?" → Driver answers
+   - You: "Got it. Also, your fuel is low - planning to stop soon?" → Driver answers
+   - You: "Logged. Anything else?" (ONLY NOW after BOTH points covered)
+5. Use route names not trip numbers. Use dispatcher name.\n`;
 
   return ctx;
 }

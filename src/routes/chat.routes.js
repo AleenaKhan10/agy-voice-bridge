@@ -157,6 +157,16 @@ router.post(
       gptMessages.unshift({ role: 'system', content: context });
     }
 
+    // Log the final system prompt
+    const finalSystemPrompt = gptMessages.find(m => m.role === 'system');
+    if (finalSystemPrompt) {
+      log.debug({
+        callerId: callerId,
+        systemPromptLength: finalSystemPrompt.content.length,
+        systemPrompt: finalSystemPrompt.content,
+      }, 'Final system prompt');
+    }
+
     resetInactivityTimer(callerId);
 
     if (stream) {
