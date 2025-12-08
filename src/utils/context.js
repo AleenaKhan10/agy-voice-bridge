@@ -75,9 +75,10 @@ function buildContext(memory, vectorResults, tripData) {
 
   if (memory?.sessions?.length > 0) {
     ctx += `[CALLER MEMORY]\nDriver ID: ${memory.driver_id || 'Unknown'}\n`;
-    for (const s of memory.sessions.slice(-2)) {
-      for (const ex of s.exchanges.slice(-3)) {
-        ctx += `Driver: ${ex.user.substring(0, 100)}\nYou: ${ex.assistant.substring(0, 100)}\n`;
+    // Include last 5 sessions, last 5 exchanges per session for better context
+    for (const s of memory.sessions.slice(-5)) {
+      for (const ex of s.exchanges.slice(-5)) {
+        ctx += `Driver: ${ex.user.substring(0, 150)}\nYou: ${ex.assistant.substring(0, 150)}\n`;
       }
     }
     ctx += '\n';
@@ -87,7 +88,11 @@ function buildContext(memory, vectorResults, tripData) {
     ctx += `[KNOWLEDGE BASE]\n${vectorResults}\n\n`;
   }
 
-  ctx += `[RULES] Use route names not trip numbers. Use dispatcher name. Ask "Anything else?" after logging. Only "Drive safe" after driver says bye.\n`;
+  ctx += `[RULES]
+- Use route names not trip numbers. Use dispatcher name.
+- Ask "Anything else?" after logging. Only "Drive safe" after driver says bye.
+- IMPORTANT: Review CALLER MEMORY above. If driver mentioned personal matters in previous calls (accident, health issue, family illness, pets, etc.), briefly ask how they're doing with that EARLY in the conversation. Example: "Hey, last time you mentioned that accident - you doing okay?" or "How's your wife feeling?" This shows you care and remember them.
+- Keep follow-ups brief and natural, don't dwell on it if they want to move on.\n`;
 
   return ctx;
 }
