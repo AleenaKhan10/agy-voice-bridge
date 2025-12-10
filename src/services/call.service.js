@@ -2,8 +2,9 @@
 
 const { CONFIG } = require('../config');
 const { loadMemory } = require('./redis.service');
-const { extractMemories } = require('./openai.service');
+const { extractMemories, extractPersonalMemories } = require('./openai.service');
 const { saveToAirtable } = require('./airtable.service');
+const { storeExtraction } = require('./supabase.service');
 const { broadcast, untrackCall } = require('./websocket.service');
 const { logger } = require('./logger.service');
 
@@ -45,7 +46,22 @@ async function handleCallCompletion(callerId, reason) {
     return;
   }
 
-  const extraction = await extractMemories(session.exchanges);
+  // Build raw exchange text for context storage
+  let rawExchange = '';
+  for (let i = 0; i < session.exchanges.length; i++) {
+    rawExchange += 'Driver: ' + session.exchanges[i].user + '\nAgent: ' + session.exchanges[i].assistant + '\n\n';
+  }
+
+  // Get trip ID from session
+  const tripId = session.trip_ids && session.trip_ids.length > 0
+    ? session.trip_ids[session.trip_ids.length - 1]
+    : null;
+
+  // Run both extractions in parallel
+  const [extraction, personalExtraction] = await Promise.all([
+    extractMemories(session.exchanges),
+    extractPersonalMemories(session.exchanges),
+  ]);
 
   // Broadcast extraction result
   if (extraction) {
@@ -59,8 +75,25 @@ async function handleCallCompletion(callerId, reason) {
     });
   }
 
+  // Save operational data to Airtable
   if (extraction && extraction.is_meaningful) {
     await saveToAirtable(extraction, memory);
+  }
+
+  // Save personal memories to Supabase (non-blocking)
+  if (personalExtraction && personalExtraction.has_personal_info) {
+    const effectiveDriverId = extraction?.driver_id || memory.driver_id;
+    storeExtraction(personalExtraction, effectiveDriverId, callerId, tripId, rawExchange).catch(function (err) {
+      logger.error({ callerId, err: err.message }, 'Failed to store personal memories');
+    });
+
+    // Broadcast personal memory extraction
+    broadcast('personal_memory', {
+      caller_id: callerId,
+      driver_id: effectiveDriverId,
+      fact_count: (personalExtraction.facts || []).length,
+      memory_count: (personalExtraction.memories || []).length,
+    });
   }
 }
 

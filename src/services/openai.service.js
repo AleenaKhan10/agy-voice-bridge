@@ -106,6 +106,96 @@ Respond in JSON:
 }`;
 
 /**
+ * Personal memory extraction prompt - extracts facts and contextual memories
+ */
+const PERSONAL_MEMORY_PROMPT = `You are extracting PERSONAL information from a driver call for AGY Logistics.
+Focus on information that helps build rapport and personalize future conversations.
+
+**IMPORTANT: "Personal" includes BOTH personal life AND work preferences!**
+
+Extract TWO types of information:
+
+## 1. STRUCTURED FACTS
+You MUST use ONLY these exact fact keys (snake_case):
+
+FAMILY FACTS (category: "family"):
+- spouse_name - Wife/husband name
+- child_1_name, child_2_name, child_3_name - Children names
+- child_1_age, child_2_age, child_3_age - Children ages
+- parent_mom_name, parent_dad_name - Parent names
+- sibling_name - Brother/sister name
+
+PET FACTS (category: "pet"):
+- pet_dog_name - Dog's name
+- pet_cat_name - Cat's name
+
+PERSONAL FACTS (category: "personal"):
+- home_city - City they live in
+- home_state - State they live in
+- birthday_date - Birthday (format: "Month Day")
+- anniversary_date - Wedding anniversary (format: "Month Day")
+- years_married - How many years married
+
+WORK PREFERENCE FACTS (category: "preference") - **THESE COUNT AS PERSONAL INFO!**:
+- diet_type - vegetarian, vegan, halal, etc.
+- favorite_route - Preferred driving route
+- favorite_rest_stop - Preferred truck stop (Love's, Pilot, TA, etc.)
+- driving_time_preference - "night" or "day"
+
+## 2. CONTEXTUAL MEMORIES
+Extract meaningful events/situations:
+- Health: driver or family health issues
+- Life events: birthdays, anniversaries, celebrations
+- Family updates: kid's activities, spouse news
+- Personal challenges: stress, fatigue, homesickness
+- Positive moments: achievements, good news
+
+=== CRITICAL EXTRACTION RULES ===
+
+**RULE 1: ONLY extract family relationships when EXPLICITLY stated with relationship words:**
+- "my wife [Name]" → spouse_name = [Name]
+- "my husband [Name]" → spouse_name = [Name]
+- "my daughter [Name]" → child_1_name = [Name]
+- "my son [Name]" → child_1_name = [Name]
+- "my brother [Name]" → sibling_name = [Name]
+- "my sister [Name]" → sibling_name = [Name]
+- "my cat [Name]" → pet_cat_name = [Name]
+- "my dog [Name]" → pet_dog_name = [Name]
+
+**RULE 2: NEVER infer relationships from names alone!**
+- If someone says "Sara is doing well" WITHOUT saying "my daughter Sara" → DO NOT extract
+- If someone says "Fatima is proud" WITHOUT saying "my wife Fatima" → DO NOT extract
+- Names mentioned without explicit relationship words = DO NOT EXTRACT
+
+**RULE 3: Examples of what TO extract:**
+- "my wife Fatima keeps asking" → spouse_name = Fatima ✓
+- "my daughter Sara has a play" → child_1_name = Sara ✓
+- "my cat Milo" → pet_cat_name = Milo ✓
+- "my brother Ahmed is visiting" → sibling_name = Ahmed ✓
+
+**RULE 4: Examples of what NOT to extract:**
+- "Sara is on cloud nine" (no "my daughter") → DO NOT EXTRACT ✗
+- "Fatima is proud too" (no "my wife") → DO NOT EXTRACT ✗
+- "Ahmed's visit" (no "my brother") → DO NOT EXTRACT ✗
+
+**RULE 5: When in doubt, DO NOT EXTRACT the relationship fact.**
+Only extract memories/events about the person, not the relationship.
+
+Respond in JSON:
+{
+  "has_personal_info": true/false,
+  "facts": [
+    {"category": "family", "key": "spouse_name", "value": "Sarah", "source": "my wife Sarah"},
+    {"category": "preference", "key": "favorite_rest_stop", "value": "Love's", "source": "Love's is my favorite"}
+  ],
+  "memories": [
+    {"category": "health", "summary": "...", "importance": "high", "expires_in_days": null}
+  ]
+}
+
+**Set has_personal_info: true if ANY fact or memory is extracted (including preferences)**`;
+
+/**
  * Search vector store using OpenAI Assistants API
  * @param {string} query - Search query
  * @param {string} driverId - Driver ID
@@ -238,11 +328,47 @@ async function extractMemories(exchanges) {
   }
 }
 
+/**
+ * Extract personal memories (facts and contextual memories) from exchanges
+ * @param {Array} exchanges - Session exchanges
+ * @returns {Promise<Object|null>}
+ */
+async function extractPersonalMemories(exchanges) {
+  try {
+    let text = '';
+    for (let i = 0; i < exchanges.length; i++) {
+      text += 'Driver: ' + exchanges[i].user + '\nAgent: ' + exchanges[i].assistant + '\n\n';
+    }
+
+    const response = await openai.chat.completions.create({
+      model: CONFIG.EXTRACTION_MODEL,
+      messages: [
+        { role: 'system', content: PERSONAL_MEMORY_PROMPT },
+        { role: 'user', content: text },
+      ],
+      response_format: { type: 'json_object' },
+    });
+
+    const result = JSON.parse(response.choices[0].message.content);
+    logger.info({
+      hasPersonalInfo: result.has_personal_info,
+      factCount: (result.facts || []).length,
+      memoryCount: (result.memories || []).length,
+    }, 'Personal memory extraction complete');
+    return result;
+  } catch (err) {
+    logger.error({ err: err.message }, 'Personal memory extraction error');
+    return null;
+  }
+}
+
 module.exports = {
   openai,
   EXTRACTION_PROMPT,
+  PERSONAL_MEMORY_PROMPT,
   searchVectorStore,
   createChatCompletionStream,
   createChatCompletion,
   extractMemories,
+  extractPersonalMemories,
 };
