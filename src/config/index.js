@@ -21,6 +21,7 @@ const CONFIG = {
 
   // Thresholds
   MIN_EXCHANGES_FOR_EXTRACTION: parseInt(process.env.MIN_EXCHANGES_FOR_EXTRACTION, 10) || 2,
+  PERIODIC_EXTRACTION_INTERVAL: parseInt(process.env.PERIODIC_EXTRACTION_INTERVAL, 10) || 5, // Every N exchanges
 };
 
 /**

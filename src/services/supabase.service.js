@@ -243,7 +243,16 @@ async function storeFacts(driverId, callerId, facts) {
 
   try {
     const start = Date.now();
-    const upserts = facts.map(function (fact) {
+
+    // Deduplicate facts by key (keep the last occurrence)
+    // This prevents "ON CONFLICT DO UPDATE command cannot affect row a second time" error
+    const factsByKey = {};
+    for (const fact of facts) {
+      factsByKey[fact.key] = fact;
+    }
+    const dedupedFacts = Object.values(factsByKey);
+
+    const upserts = dedupedFacts.map(function (fact) {
       return {
         driver_id: driverId || 'unknown',
         caller_id: callerId,
@@ -267,7 +276,12 @@ async function storeFacts(driverId, callerId, facts) {
     // Invalidate cache for this driver
     factsCache.delete(driverId);
 
-    log.info({ driverId, factCount: facts.length, ms: Date.now() - start }, 'Facts stored');
+    log.info({
+      driverId,
+      rawFactCount: facts.length,
+      storedFactCount: dedupedFacts.length,
+      ms: Date.now() - start,
+    }, 'Facts stored');
   } catch (err) {
     log.error({ driverId, err: err.message }, 'Store facts error');
   }

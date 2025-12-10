@@ -9,6 +9,7 @@ const { broadcast, untrackCall } = require('./websocket.service');
 const { logger } = require('./logger.service');
 
 const inactivityTimers = new Map();
+const lastPeriodicExtraction = new Map(); // Track last extraction exchange count per caller
 
 /**
  * Handle call completion - extract and save memories
@@ -73,10 +74,22 @@ async function handleCallCompletion(callerId, reason) {
     : null;
 
   // Run both extractions in parallel
+  logger.info({ callerId, exchangeCount: session.exchanges.length }, 'Starting extractions');
+
   const [extraction, personalExtraction] = await Promise.all([
     extractMemories(session.exchanges),
     extractPersonalMemories(session.exchanges),
   ]);
+
+  // Log personal extraction results in detail
+  logger.info({
+    callerId,
+    hasPersonalInfo: personalExtraction?.has_personal_info,
+    factCount: (personalExtraction?.facts || []).length,
+    memoryCount: (personalExtraction?.memories || []).length,
+    facts: personalExtraction?.facts,
+    memories: personalExtraction?.memories,
+  }, 'Personal extraction result');
 
   // Broadcast extraction result
   if (extraction) {
@@ -100,9 +113,21 @@ async function handleCallCompletion(callerId, reason) {
   // Save personal memories to Supabase (non-blocking)
   if (personalExtraction && personalExtraction.has_personal_info) {
     const effectiveDriverId = extraction?.driver_id || memory.driver_id;
-    storeExtraction(personalExtraction, effectiveDriverId, callerId, tripId, rawExchange).catch(function (err) {
-      logger.error({ callerId, err: err.message }, 'Failed to store personal memories');
-    });
+    logger.info({
+      callerId,
+      effectiveDriverId,
+      tripId,
+      factCount: (personalExtraction.facts || []).length,
+      memoryCount: (personalExtraction.memories || []).length,
+    }, 'Storing personal memories to Supabase');
+
+    storeExtraction(personalExtraction, effectiveDriverId, callerId, tripId, rawExchange)
+      .then(function () {
+        logger.info({ callerId, effectiveDriverId }, 'Personal memories stored successfully');
+      })
+      .catch(function (err) {
+        logger.error({ callerId, err: err.message }, 'Failed to store personal memories');
+      });
 
     // Broadcast personal memory extraction
     broadcast('personal_memory', {
@@ -112,6 +137,78 @@ async function handleCallCompletion(callerId, reason) {
       memory_count: (personalExtraction.memories || []).length,
     });
   }
+}
+
+/**
+ * Run periodic extraction in background (non-blocking)
+ * Only extracts personal memories, doesn't end the call
+ * @param {string} callerId - Caller ID
+ * @param {string} driverId - Driver ID
+ * @param {Object} memory - Current memory object
+ * @param {number} exchangeCount - Current exchange count
+ */
+function runPeriodicExtraction(callerId, driverId, memory, exchangeCount) {
+  const PERIODIC_INTERVAL = CONFIG.PERIODIC_EXTRACTION_INTERVAL || 5;
+
+  // Check if we should run extraction
+  const lastCount = lastPeriodicExtraction.get(callerId) || 0;
+  if (exchangeCount - lastCount < PERIODIC_INTERVAL) {
+    return; // Not enough new exchanges
+  }
+
+  // Update last extraction count
+  lastPeriodicExtraction.set(callerId, exchangeCount);
+
+  // Run extraction in background (fire and forget)
+  setImmediate(async function () {
+    try {
+      logger.info({ callerId, driverId, exchangeCount }, 'Starting periodic extraction');
+
+      const session = memory.sessions[memory.sessions.length - 1];
+      if (!session || !session.exchanges || session.exchanges.length < CONFIG.MIN_EXCHANGES_FOR_EXTRACTION) {
+        return;
+      }
+
+      // Build raw exchange text
+      let rawExchange = '';
+      for (let i = 0; i < session.exchanges.length; i++) {
+        rawExchange += 'Driver: ' + session.exchanges[i].user + '\nAgent: ' + session.exchanges[i].assistant + '\n\n';
+      }
+
+      const tripId = session.trip_ids && session.trip_ids.length > 0
+        ? session.trip_ids[session.trip_ids.length - 1]
+        : null;
+
+      // Only run personal extraction (not operational/Airtable)
+      const personalExtraction = await extractPersonalMemories(session.exchanges);
+
+      if (personalExtraction && personalExtraction.has_personal_info) {
+        logger.info({
+          callerId,
+          driverId,
+          factCount: (personalExtraction.facts || []).length,
+          memoryCount: (personalExtraction.memories || []).length,
+        }, 'Periodic extraction found personal info');
+
+        await storeExtraction(personalExtraction, driverId, callerId, tripId, rawExchange);
+
+        logger.info({ callerId, driverId }, 'Periodic extraction stored successfully');
+
+        // Broadcast periodic extraction
+        broadcast('periodic_extraction', {
+          caller_id: callerId,
+          driver_id: driverId,
+          exchange_count: exchangeCount,
+          fact_count: (personalExtraction.facts || []).length,
+          memory_count: (personalExtraction.memories || []).length,
+        });
+      } else {
+        logger.debug({ callerId, exchangeCount }, 'Periodic extraction: no personal info found');
+      }
+    } catch (err) {
+      logger.error({ callerId, err: err.message }, 'Periodic extraction failed');
+    }
+  });
 }
 
 /**
@@ -126,7 +223,7 @@ function resetInactivityTimer(callerId) {
   inactivityTimers.set(
     callerId,
     setTimeout(function () {
-      // handleCallCompletion(callerId, 'inactivity');
+      handleCallCompletion(callerId, 'inactivity');
     }, CONFIG.INACTIVITY_TIMEOUT_MS)
   );
 }
@@ -139,7 +236,7 @@ function resetInactivityTimer(callerId) {
 function scheduleCallCompletion(callerId, reason) {
   reason = reason || 'user_ended';
   setTimeout(function () {
-    // handleCallCompletion(callerId, reason);
+    handleCallCompletion(callerId, reason);
   }, CONFIG.COMPLETION_DELAY_MS);
 }
 
@@ -148,4 +245,5 @@ module.exports = {
   handleCallCompletion,
   resetInactivityTimer,
   scheduleCallCompletion,
+  runPeriodicExtraction,
 };

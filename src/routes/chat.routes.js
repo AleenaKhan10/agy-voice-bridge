@@ -24,6 +24,7 @@ const {
   handleCallCompletion,
   resetInactivityTimer,
   scheduleCallCompletion,
+  runPeriodicExtraction,
   broadcast,
   trackCall,
   loadDriverFacts,
@@ -244,6 +245,14 @@ router.post(
 
       storeMemory(callerId, userMsg, fullResp, driverId, tripId, memory);
 
+      // Run periodic extraction in background (non-blocking)
+      if (driverId && memory) {
+        const exchangeCount = (memory.sessions && memory.sessions.length > 0)
+          ? (memory.sessions[memory.sessions.length - 1].exchanges?.length || 0) + 1
+          : 1;
+        runPeriodicExtraction(callerId, driverId, memory, exchangeCount);
+      }
+
       // Broadcast response with session info and driver details
       broadcast('response', {
         session_id: sessionInfo.session_id,
@@ -257,9 +266,9 @@ router.post(
         messages: gptMessages,
       });
 
-      // if (isUserEnding(userMsg)) {
-      //   scheduleCallCompletion(callerId, 'user_ended');
-      // }
+      if (isUserEnding(userMsg)) {
+        scheduleCallCompletion(callerId, 'user_ended');
+      }
       log.info(
         { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: true },
         'Chat completed'
@@ -271,6 +280,14 @@ router.post(
       const totalTime = Date.now() - start;
 
       storeMemory(callerId, userMsg, assistantMsg, driverId, tripId, memory);
+
+      // Run periodic extraction in background (non-blocking)
+      if (driverId && memory) {
+        const exchangeCount = (memory.sessions && memory.sessions.length > 0)
+          ? (memory.sessions[memory.sessions.length - 1].exchanges?.length || 0) + 1
+          : 1;
+        runPeriodicExtraction(callerId, driverId, memory, exchangeCount);
+      }
 
       // Broadcast response with session info
       broadcast('response', {
@@ -285,9 +302,9 @@ router.post(
         messages: gptMessages,
       });
 
-      // if (isUserEnding(userMsg)) {
-      //   scheduleCallCompletion(callerId, 'user_ended');
-      // }
+      if (isUserEnding(userMsg)) {
+        scheduleCallCompletion(callerId, 'user_ended');
+      }
       log.info(
         { caller_id: callerId, driver_id: driverId, session_id: sessionInfo.session_id, total_ms: totalTime, stream: false },
         'Chat completed'
