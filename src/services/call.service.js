@@ -31,7 +31,22 @@ async function handleCallCompletion(callerId, reason) {
 
   untrackCall(callerId);
 
-  const memory = await loadMemory(callerId);
+  // Try to load memory - if not found by callerId, try normalized phone number
+  let memory = await loadMemory(callerId);
+  let effectiveCallerId = callerId;
+
+  if (!memory || !memory.sessions || !memory.sessions.length) {
+    // Try with normalized phone number (remove + and country code variations)
+    const normalizedPhone = callerId.replace(/^\+?1?/, '').replace(/\D/g, '');
+    if (normalizedPhone.length === 10) {
+      memory = await loadMemory('+1' + normalizedPhone);
+      if (memory && memory.sessions && memory.sessions.length) {
+        effectiveCallerId = '+1' + normalizedPhone;
+        logger.debug({ callerId, effectiveCallerId }, 'Found memory by normalized phone');
+      }
+    }
+  }
+
   if (!memory || !memory.sessions || !memory.sessions.length) {
     logger.debug({ callerId: callerId }, 'No memory found');
     return;
@@ -75,9 +90,11 @@ async function handleCallCompletion(callerId, reason) {
     });
   }
 
-  // Save operational data to Airtable
+  // Save operational data to Airtable (non-blocking)
   if (extraction && extraction.is_meaningful) {
-    await saveToAirtable(extraction, memory);
+    saveToAirtable(extraction, memory).catch(function (err) {
+      logger.error({ callerId, err: err.message }, 'Failed to save to Airtable');
+    });
   }
 
   // Save personal memories to Supabase (non-blocking)

@@ -19,6 +19,26 @@ const VECTOR_SEARCH_KEYWORDS =
   /\b(violation|accident|incident|history|record|past|previous|check my|look up)\b/i;
 
 /**
+ * Simple messages that don't need memory search (saves ~1.7s)
+ */
+const SIMPLE_MESSAGE_PATTERNS = [
+  /^(hello|hi|hey|yo|what'?s up|howdy|good morning|good afternoon|good evening)[\s!?.]*$/i,
+  /^(yes|no|yeah|yep|nope|okay|ok|sure|alright|got it|understood|copy|roger)[\s!?.]*$/i,
+  /^(thanks|thank you|appreciate it)[\s!?.]*$/i,
+  /^\.\.\.$/,  // silence indicator
+];
+
+/**
+ * Check if message is simple and doesn't need semantic search
+ * @param {string} msg - User message
+ * @returns {boolean}
+ */
+function isSimpleMessage(msg) {
+  if (!msg || msg.length > 50) return false;
+  return SIMPLE_MESSAGE_PATTERNS.some(function (p) { return p.test(msg.trim()); });
+}
+
+/**
  * Check if user message indicates call ending
  * @param {string} msg - User message
  * @returns {boolean}
@@ -56,7 +76,9 @@ module.exports = {
   ENDING_PATTERNS,
   TRIP_ID_PATTERN,
   VECTOR_SEARCH_KEYWORDS,
+  SIMPLE_MESSAGE_PATTERNS,
   isUserEnding,
+  isSimpleMessage,
   detectTripId,
   needsVectorSearch,
 };

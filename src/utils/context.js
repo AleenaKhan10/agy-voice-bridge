@@ -75,7 +75,8 @@ function buildContext(memory, vectorResults, tripData) {
 
   if (memory?.sessions?.length > 0) {
     ctx += `[CALLER MEMORY]\nDriver ID: ${memory.driver_id || 'Unknown'}\n`;
-    const sessions = memory.sessions.slice(-5);
+    // Limit to last 3 sessions for speed (was 5)
+    const sessions = memory.sessions.slice(-3);
 
     // Label sessions clearly so AI knows what's current vs previous
     for (let i = 0; i < sessions.length; i++) {
@@ -86,11 +87,13 @@ function buildContext(memory, vectorResults, tripData) {
       if (isLast) {
         ctx += `--- CURRENT CALL ---\n`;
       } else {
-        ctx += `--- PREVIOUS CALL ${callNumber} (oldest first) ---\n`;
+        ctx += `--- PREVIOUS CALL ${callNumber} ---\n`;
       }
 
-      for (const ex of s.exchanges.slice(-5)) {
-        ctx += `Driver: ${ex.user.substring(0, 150)}\nYou: ${ex.assistant.substring(0, 150)}\n`;
+      // Limit to last 3 exchanges per session for speed (was 5)
+      // Use shorter truncation (100 chars instead of 150)
+      for (const ex of s.exchanges.slice(-3)) {
+        ctx += `Driver: ${ex.user.substring(0, 100)}\nYou: ${ex.assistant.substring(0, 100)}\n`;
       }
     }
     ctx += '\n';

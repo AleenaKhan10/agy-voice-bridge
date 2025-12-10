@@ -7,6 +7,14 @@ const { openai } = require('./openai.service');
 
 const log = logger.child({ module: 'supabase' });
 
+// In-memory cache for driver facts (rarely change, expensive to fetch)
+const factsCache = new Map();
+const FACTS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+// In-memory cache for recent memories (changes less frequently than expected)
+const memoriesCache = new Map();
+const MEMORIES_CACHE_TTL_MS = 60 * 1000; // 1 minute (shorter TTL)
+
 // Initialize Supabase client
 let supabase = null;
 
@@ -40,12 +48,19 @@ async function generateEmbedding(text) {
 }
 
 /**
- * Load all structured facts for a driver (instant lookup)
+ * Load all structured facts for a driver (with in-memory caching)
  * @param {string} driverId - Driver ID
  * @returns {Promise<Object>}
  */
 async function loadDriverFacts(driverId) {
   if (!supabase || !driverId) return {};
+
+  // Check cache first
+  const cached = factsCache.get(driverId);
+  if (cached && Date.now() - cached.timestamp < FACTS_CACHE_TTL_MS) {
+    log.debug({ driverId, factCount: Object.keys(cached.facts).length, cached: true }, 'Facts loaded (cached)');
+    return cached.facts;
+  }
 
   try {
     const start = Date.now();
@@ -56,7 +71,7 @@ async function loadDriverFacts(driverId) {
 
     if (error) {
       log.error({ driverId, err: error.message }, 'Load facts error');
-      return {};
+      return cached ? cached.facts : {};
     }
 
     // Transform to object: { wife_name: "L", dog_name: "Jack" }
@@ -68,11 +83,14 @@ async function loadDriverFacts(driverId) {
       };
     }
 
+    // Update cache
+    factsCache.set(driverId, { facts, timestamp: Date.now() });
+
     log.debug({ driverId, factCount: Object.keys(facts).length, ms: Date.now() - start }, 'Facts loaded');
     return facts;
   } catch (err) {
     log.error({ driverId, err: err.message }, 'Load facts error');
-    return {};
+    return cached ? cached.facts : {};
   }
 }
 
@@ -115,7 +133,7 @@ async function loadCallerFacts(callerId) {
 }
 
 /**
- * Load recent important memories (no embedding needed)
+ * Load recent important memories (with caching)
  * @param {string} driverId - Driver ID
  * @param {number} days - Days to look back
  * @param {number} limit - Max memories to return
@@ -126,6 +144,14 @@ async function loadRecentMemories(driverId, days, limit) {
   limit = limit || 5;
 
   if (!supabase || !driverId) return [];
+
+  // Check cache first
+  const cacheKey = driverId + ':' + days + ':' + limit;
+  const cached = memoriesCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < MEMORIES_CACHE_TTL_MS) {
+    log.debug({ driverId, memoryCount: cached.data.length, cached: true }, 'Recent memories loaded (cached)');
+    return cached.data;
+  }
 
   try {
     const start = Date.now();
@@ -142,14 +168,17 @@ async function loadRecentMemories(driverId, days, limit) {
 
     if (error) {
       log.error({ driverId, err: error.message }, 'Load recent memories error');
-      return [];
+      return cached ? cached.data : [];
     }
+
+    // Update cache
+    memoriesCache.set(cacheKey, { data: data || [], timestamp: Date.now() });
 
     log.debug({ driverId, memoryCount: (data || []).length, ms: Date.now() - start }, 'Recent memories loaded');
     return data || [];
   } catch (err) {
     log.error({ driverId, err: err.message }, 'Load recent memories error');
-    return [];
+    return cached ? cached.data : [];
   }
 }
 
@@ -235,6 +264,9 @@ async function storeFacts(driverId, callerId, facts) {
       return;
     }
 
+    // Invalidate cache for this driver
+    factsCache.delete(driverId);
+
     log.info({ driverId, factCount: facts.length, ms: Date.now() - start }, 'Facts stored');
   } catch (err) {
     log.error({ driverId, err: err.message }, 'Store facts error');
@@ -278,6 +310,13 @@ async function storeMemories(driverId, callerId, tripId, memories, rawExchange) 
 
       if (error) {
         log.error({ driverId, err: error.message }, 'Store memory error');
+      }
+    }
+
+    // Invalidate memories cache for this driver (all keys starting with driverId)
+    for (const key of memoriesCache.keys()) {
+      if (key.startsWith(driverId + ':')) {
+        memoriesCache.delete(key);
       }
     }
 

@@ -10,6 +10,7 @@ const {
   getSessionId,
   detectTripId,
   needsVectorSearch,
+  isSimpleMessage,
   buildContext,
   isUserEnding,
 } = require('../utils');
@@ -165,14 +166,16 @@ router.post(
     // Track active call with session
     trackCall(callerId, driverId, sessionInfo.session_id);
 
-    const shouldSearchVector = needsVectorSearch(userMsg);
-    const vectorResults = shouldSearchVector && driverId ? await searchVectorStore(userMsg, driverId) : null;
+    // Run vector search and memory search in parallel (saves ~1.7s)
+    // Skip both for simple messages (greetings, yes/no, etc.)
+    const isSimple = isSimpleMessage(userMsg);
+    const shouldSearchVector = !isSimple && needsVectorSearch(userMsg);
+    const shouldSearchMemories = !isSimple && driverId && userMsg.length > 20 && recentMemories.length > 0;
 
-    // Search for semantically relevant memories if user message is substantial
-    let relevantMemories = [];
-    if (driverId && userMsg.length > 20) {
-      relevantMemories = await searchMemories(driverId, userMsg, { limit: 3, daysBack: 90 });
-    }
+    const [vectorResults, relevantMemories] = await Promise.all([
+      shouldSearchVector && driverId ? searchVectorStore(userMsg, driverId) : Promise.resolve(null),
+      shouldSearchMemories ? searchMemories(driverId, userMsg, { limit: 3, daysBack: 90 }) : Promise.resolve([]),
+    ]);
 
     // Build personal context from Supabase data
     const personalContext = buildPersonalContext(driverFacts, recentMemories, relevantMemories);
@@ -317,11 +320,21 @@ router.post(
 router.post(
   '/call/end',
   asyncHandler(async function (req, res) {
-    // used for outbound only
-    const callerId = req.body?.data?.metadata?.phone_call?.external_number || getCallerId(req, req.body);
-    log.info({ caller_id: callerId }, 'Call end webhook received');
-    await handleCallCompletion(callerId, 'webhook');
+    // Priority: x-driver-id header > external_number > getCallerId fallback
+    // This ensures we use the same caller ID as the chat requests
+    const headerDriverId = req.headers?.['x-driver-id'] || req.headers?.['X-Driver-Id'] || null;
+    const externalNumber = req.body?.data?.metadata?.phone_call?.external_number;
+    const callerId = headerDriverId || externalNumber || getCallerId(req, req.body);
+
+    log.info({ caller_id: callerId, header_driver_id: headerDriverId, external_number: externalNumber }, 'Call end webhook received');
+
+    // Respond immediately, run extraction in background
     res.json({ success: true });
+
+    // Run extraction async (non-blocking)
+    handleCallCompletion(callerId, 'webhook').catch(function (err) {
+      log.error({ caller_id: callerId, err: err.message }, 'Background call completion failed');
+    });
   })
 );
 
