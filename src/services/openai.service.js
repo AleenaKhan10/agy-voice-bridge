@@ -109,91 +109,68 @@ Respond in JSON:
  * Personal memory extraction prompt - extracts facts and contextual memories
  */
 const PERSONAL_MEMORY_PROMPT = `You are extracting PERSONAL information from a driver call for AGY Logistics.
-Focus on information that helps build rapport and personalize future conversations.
+Your goal: Build a profile of this driver to personalize future conversations and build rapport.
 
-**IMPORTANT: "Personal" includes BOTH personal life AND work preferences!**
+## WHAT TO EXTRACT
 
-Extract TWO types of information:
+### 1. STRUCTURED FACTS (use these exact keys)
 
-## 1. STRUCTURED FACTS
-You MUST use ONLY these exact fact keys (snake_case):
+FAMILY (category: "family"):
+- spouse_name, child_1_name, child_2_name, child_3_name
+- child_1_age, child_2_age, child_3_age
+- parent_mom_name, parent_dad_name, sibling_name
 
-FAMILY FACTS (category: "family"):
-- spouse_name - Wife/husband name
-- child_1_name, child_2_name, child_3_name - Children names
-- child_1_age, child_2_age, child_3_age - Children ages
-- parent_mom_name, parent_dad_name - Parent names
-- sibling_name - Brother/sister name
+PETS (category: "pet"):
+- pet_dog_name, pet_cat_name, pet_other_name
 
-PET FACTS (category: "pet"):
-- pet_dog_name - Dog's name
-- pet_cat_name - Cat's name
+PERSONAL (category: "personal"):
+- home_city, home_state, hometown
+- birthday_date, anniversary_date, years_married
+- religion, language, nationality
 
-PERSONAL FACTS (category: "personal"):
-- home_city - City they live in
-- home_state - State they live in
-- birthday_date - Birthday (format: "Month Day")
-- anniversary_date - Wedding anniversary (format: "Month Day")
-- years_married - How many years married
+PREFERENCES (category: "preference"):
+- diet_type, favorite_food, favorite_drink
+- favorite_route, favorite_rest_stop, favorite_truck_stop
+- driving_time_preference, music_preference
+- hobbies, interests
 
-WORK PREFERENCE FACTS (category: "preference") - **THESE COUNT AS PERSONAL INFO!**:
-- diet_type - vegetarian, vegan, halal, etc.
-- favorite_route - Preferred driving route
-- favorite_rest_stop - Preferred truck stop (Love's, Pilot, TA, etc.)
-- driving_time_preference - "night" or "day"
+WORK (category: "work"):
+- years_driving, previous_company
+- truck_preference, trailer_preference
 
-## 2. CONTEXTUAL MEMORIES
-Extract meaningful events/situations:
-- Health: driver or family health issues
-- Life events: birthdays, anniversaries, celebrations
-- Family updates: kid's activities, spouse news
-- Personal challenges: stress, fatigue, homesickness
-- Positive moments: achievements, good news
+### 2. CONTEXTUAL MEMORIES
+Events, situations, or updates worth remembering:
+- Health issues (driver or family)
+- Life events (birthdays, weddings, births, deaths)
+- Family updates (kids' school, spouse's job, etc.)
+- Personal challenges or achievements
+- Plans or upcoming events they mentioned
 
-=== CRITICAL EXTRACTION RULES ===
+## EXTRACTION GUIDELINES
 
-**RULE 1: ONLY extract family relationships when EXPLICITLY stated with relationship words:**
-- "my wife [Name]" → spouse_name = [Name]
-- "my husband [Name]" → spouse_name = [Name]
-- "my daughter [Name]" → child_1_name = [Name]
-- "my son [Name]" → child_1_name = [Name]
-- "my brother [Name]" → sibling_name = [Name]
-- "my sister [Name]" → sibling_name = [Name]
-- "my cat [Name]" → pet_cat_name = [Name]
-- "my dog [Name]" → pet_dog_name = [Name]
+1. **Extract ANY personal information** - if the driver shares something personal, capture it
+2. **Be flexible with phrasing** - people say things many ways:
+   - "my daughter Sarah" / "my daughter's name is Sarah" / "my daughter, her name is Sarah" / "Sarah, my daughter" → ALL mean the same thing
+3. **Relationship must be stated** - only extract family/pet names when the relationship is explicitly mentioned
+4. **Create new keys if needed** - if you find personal info that doesn't fit existing keys, create a descriptive snake_case key
+5. **Include the source** - always quote the exact phrase that contained the information
 
-**RULE 2: NEVER infer relationships from names alone!**
-- If someone says "Sara is doing well" WITHOUT saying "my daughter Sara" → DO NOT extract
-- If someone says "Fatima is proud" WITHOUT saying "my wife Fatima" → DO NOT extract
-- Names mentioned without explicit relationship words = DO NOT EXTRACT
-
-**RULE 3: Examples of what TO extract:**
-- "my wife Fatima keeps asking" → spouse_name = Fatima ✓
-- "my daughter Sara has a play" → child_1_name = Sara ✓
-- "my cat Milo" → pet_cat_name = Milo ✓
-- "my brother Ahmed is visiting" → sibling_name = Ahmed ✓
-
-**RULE 4: Examples of what NOT to extract:**
-- "Sara is on cloud nine" (no "my daughter") → DO NOT EXTRACT ✗
-- "Fatima is proud too" (no "my wife") → DO NOT EXTRACT ✗
-- "Ahmed's visit" (no "my brother") → DO NOT EXTRACT ✗
-
-**RULE 5: When in doubt, DO NOT EXTRACT the relationship fact.**
-Only extract memories/events about the person, not the relationship.
+## IMPORTANT: DO NOT extract if relationship is NOT stated
+- "Sarah is sick" (who is Sarah?) → DO NOT extract as child name
+- "my daughter Sarah is sick" → EXTRACT child_1_name = Sarah
 
 Respond in JSON:
 {
   "has_personal_info": true/false,
   "facts": [
-    {"category": "family", "key": "spouse_name", "value": "Sarah", "source": "my wife Sarah"},
-    {"category": "preference", "key": "favorite_rest_stop", "value": "Love's", "source": "Love's is my favorite"}
+    {"category": "family", "key": "child_1_name", "value": "Sarah", "source": "my daughter name is Sarah"}
   ],
   "memories": [
-    {"category": "health", "summary": "...", "importance": "high", "expires_in_days": null}
+    {"category": "health", "summary": "Driver's daughter Sarah is ill", "importance": "high", "expires_in_days": 7}
   ]
 }
 
-**Set has_personal_info: true if ANY fact or memory is extracted (including preferences)**`;
+Set has_personal_info: true if ANY fact or memory is extracted.`;
 
 /**
  * Search vector store using OpenAI Assistants API

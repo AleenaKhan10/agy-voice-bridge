@@ -349,29 +349,47 @@ async function storeExtraction(extraction, driverId, callerId, tripId, rawExchan
 
 /**
  * Map fact keys to natural labels for the AI
+ * Note: Keys not in this map will be auto-formatted (snake_case → Title Case)
  */
 const FACT_LABEL_MAP = {
+  // Family
   spouse_name: 'Wife/Husband',
-  child_1_name: 'Daughter/Son #1',
-  child_2_name: 'Daughter/Son #2',
-  child_3_name: 'Daughter/Son #3',
-  child_1_age: 'Child #1 Age',
+  child_1_name: 'Child',
+  child_2_name: 'Child #2',
+  child_3_name: 'Child #3',
+  child_1_age: 'Child Age',
   child_2_age: 'Child #2 Age',
   child_3_age: 'Child #3 Age',
   parent_mom_name: 'Mother',
   parent_dad_name: 'Father',
-  sibling_name: 'Brother/Sister',
+  sibling_name: 'Sibling',
+  // Pets
   pet_dog_name: 'Dog',
   pet_cat_name: 'Cat',
-  home_city: 'Home City',
+  pet_other_name: 'Pet',
+  // Personal
+  home_city: 'Lives in',
   home_state: 'Home State',
+  hometown: 'Hometown',
   birthday_date: 'Birthday',
   anniversary_date: 'Anniversary',
   years_married: 'Years Married',
+  // Preferences
   diet_type: 'Diet',
+  favorite_food: 'Favorite Food',
+  favorite_drink: 'Favorite Drink',
   favorite_route: 'Favorite Route',
-  favorite_rest_stop: 'Favorite Rest Stop',
+  favorite_rest_stop: 'Favorite Stop',
+  favorite_truck_stop: 'Favorite Truck Stop',
   driving_time_preference: 'Prefers Driving',
+  music_preference: 'Music',
+  hobbies: 'Hobbies',
+  interests: 'Interests',
+  // Work
+  years_driving: 'Years Driving',
+  previous_company: 'Previous Company',
+  truck_preference: 'Preferred Truck',
+  trailer_preference: 'Preferred Trailer',
 };
 
 /**
