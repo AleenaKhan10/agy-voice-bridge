@@ -515,7 +515,10 @@ async function storeMemories(driverId, callerId, tripId, memories, rawExchange) 
 async function storeExtraction(extraction, driverId, callerId, tripId, rawExchange) {
   if (!supabase || !extraction) return;
 
-  const effectiveDriverId = extraction.driver_id || driverId;
+  // IMPORTANT: Use ONLY the passed driverId, not extraction.driver_id
+  // The extraction prompt may extract wrong values like "Andy" from conversation
+  // The reliable driverId is passed from memory.driver_id (set from x-driver-id header)
+  const effectiveDriverId = driverId || 'unknown';
 
   // Store facts and memories in parallel
   await Promise.all([

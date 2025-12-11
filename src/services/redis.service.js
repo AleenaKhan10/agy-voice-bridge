@@ -64,7 +64,7 @@ async function loadMemory(callerId) {
 async function storeMemory(callerId, userMessage, assistantMessage, driverId, tripId, existingMemory) {
   try {
     const now = Date.now();
-    let memory = existingMemory || {
+    const memory = existingMemory || {
       caller_id: callerId,
       driver_id: driverId,
       sessions: [],

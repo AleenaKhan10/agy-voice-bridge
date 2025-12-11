@@ -10,6 +10,8 @@ const { logger } = require('./logger.service');
 
 const inactivityTimers = new Map();
 const lastPeriodicExtraction = new Map(); // Track last extraction exchange count per caller
+const completedSessions = new Set(); // Track completed sessions to prevent duplicate Airtable saves
+const COMPLETED_SESSION_TTL_MS = 10 * 60 * 1000; // Clean up after 10 minutes
 
 /**
  * Handle call completion - extract and save memories
@@ -62,6 +64,22 @@ async function handleCallCompletion(callerId, reason) {
     return;
   }
 
+  // Deduplication: Check if this session was already completed
+  // Use session_id as key to prevent multiple Airtable saves for the same session
+  const sessionKey = session.session_id || (callerId + ':' + session.started_at);
+  if (completedSessions.has(sessionKey)) {
+    logger.info({ callerId, sessionKey, reason }, 'Session already completed, skipping duplicate extraction');
+    return;
+  }
+
+  // Mark session as completed
+  completedSessions.add(sessionKey);
+
+  // Schedule cleanup after TTL
+  setTimeout(function () {
+    completedSessions.delete(sessionKey);
+  }, COMPLETED_SESSION_TTL_MS);
+
   // Build raw exchange text for context storage
   let rawExchange = '';
   for (let i = 0; i < session.exchanges.length; i++) {
@@ -91,13 +109,18 @@ async function handleCallCompletion(callerId, reason) {
     memories: personalExtraction?.memories,
   }, 'Personal extraction result');
 
+  // IMPORTANT: Use ONLY memory.driver_id, not extraction.driver_id
+  // The extraction prompt may extract wrong values like "Andy" from conversation
+  // The reliable driver_id comes from x-driver-id header stored in memory.driver_id
+  const effectiveDriverId = memory.driver_id || null;
+
   // Broadcast extraction result
   if (extraction) {
     broadcast('extract', {
       meaningful: extraction.is_meaningful,
       category: extraction.category,
       severity: extraction.severity,
-      driver_id: extraction.driver_id,
+      driver_id: effectiveDriverId, // Use memory.driver_id, not extraction.driver_id
       trip_id: extraction.trip_id,
       reason: extraction.reason,
     });
@@ -105,6 +128,8 @@ async function handleCallCompletion(callerId, reason) {
 
   // Save operational data to Airtable (non-blocking)
   if (extraction && extraction.is_meaningful) {
+    // Override extraction.driver_id with the reliable one from memory
+    extraction.driver_id = effectiveDriverId;
     saveToAirtable(extraction, memory).catch(function (err) {
       logger.error({ callerId, err: err.message }, 'Failed to save to Airtable');
     });
@@ -112,7 +137,6 @@ async function handleCallCompletion(callerId, reason) {
 
   // Save personal memories to Supabase (non-blocking)
   if (personalExtraction && personalExtraction.has_personal_info) {
-    const effectiveDriverId = extraction?.driver_id || memory.driver_id;
     logger.info({
       callerId,
       effectiveDriverId,
