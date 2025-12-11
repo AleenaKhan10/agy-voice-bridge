@@ -18,6 +18,7 @@ const {
   loadMemory,
   storeMemory,
   loadTripData,
+  loadAssignedTrips,
   searchVectorStore,
   createChatCompletionStream,
   createChatCompletion,
@@ -71,18 +72,20 @@ router.post(
 
     // Run Redis + Supabase calls in parallel when headerDriverId is available
     const dataStart = Date.now();
-    let memory, tripData, driverFacts, recentMemories;
+    let memory, tripData, assignedTrips, driverFacts, recentMemories;
 
     if (headerDriverId) {
       // Parallel fetch - saves ~270ms
-      const [memoryResult, tripResult, factsResult, memoriesResult] = await Promise.all([
+      const [memoryResult, tripResult, assignedResult, factsResult, memoriesResult] = await Promise.all([
         loadMemory(callerId),
         loadTripData(headerDriverId),
+        loadAssignedTrips(headerDriverId),
         loadDriverFacts(headerDriverId),
         loadRecentMemories(headerDriverId, 30, 5),
       ]);
       memory = memoryResult;
       tripData = tripResult;
+      assignedTrips = assignedResult;
       driverFacts = factsResult;
       recentMemories = memoriesResult;
     } else {
@@ -91,16 +94,19 @@ router.post(
       const memoryDriverId = memory ? memory.driver_id : null;
 
       if (memoryDriverId) {
-        const [tripResult, factsResult, memoriesResult] = await Promise.all([
+        const [tripResult, assignedResult, factsResult, memoriesResult] = await Promise.all([
           loadTripData(memoryDriverId),
+          loadAssignedTrips(memoryDriverId),
           loadDriverFacts(memoryDriverId),
           loadRecentMemories(memoryDriverId, 30, 5),
         ]);
         tripData = tripResult;
+        assignedTrips = assignedResult;
         driverFacts = factsResult;
         recentMemories = memoriesResult;
       } else {
         tripData = null;
+        assignedTrips = [];
         driverFacts = {};
         recentMemories = [];
       }
@@ -187,8 +193,8 @@ router.post(
     // Build personal context from Supabase data
     const personalContext = buildPersonalContext(driverFacts, recentMemories, relevantMemories);
 
-    // Build operational context (trip, session memory, vector search)
-    const operationalContext = buildContext(memory, vectorResults, tripData);
+    // Build operational context (trip, session memory, vector search, assigned trips)
+    const operationalContext = buildContext(memory, vectorResults, tripData, assignedTrips);
 
     // Combine contexts
     const context = personalContext + operationalContext;

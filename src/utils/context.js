@@ -1,34 +1,96 @@
 'use strict';
 
 /**
- * Format trip data into context string
+ * Format a single trip into a concise string
  * @param {Object} t - Trip data
+ * @param {boolean} isActive - Whether this is the active trip
  * @returns {string}
  */
-function formatTripContext(t) {
+function formatSingleTrip(t, _isActive) {
   if (!t) return '';
 
-  const origin = t.pickupCity || t.shipperName || 'pickup';
-  const destination = t.deliveryCity || t.destinationName || 'delivery';
+  const origin = t.pickupCity || t.shipperName || 'Unknown';
+  const destination = t.deliveryCity || t.destinationName || 'Unknown';
+  const routeDesc = `${origin} → ${destination}`;
 
-  let trailerStatus = 'OK';
-  if (t.trailerCheck === '🔴') trailerStatus = '⚠️ PROBLEM';
-  else if (t.trailerCheck === '❓') trailerStatus = 'Unknown';
+  // Out of route warning
+  const outOfRoute = t.outOfRoute && t.outOfRoute.includes('Out of Route') ? ' ⚠️ OUT OF ROUTE' : '';
 
-  const fuel = t.fuelPercent ? String(t.fuelPercent).replace(/\n/g, '').trim() : '?';
-  const miles = t.milesLeft ? String(t.milesLeft).replace(/\n/g, '').trim() : '?';
+  // ETA display - etaBuffer already contains emoji from Redis, use directly
+  const etaDisplay = t.etaBuffer || 'Unknown';
 
-  return `[CURRENT TRIP DATA]
-Route: ${origin} → ${destination}
-Status: ${t.status || 'unknown'}
-Location: ${t.location || 'unknown'} | Speed: ${t.currentSpeed || 0}mph | Miles Left: ${miles}
-Truck: ${t.truckId || '?'} | Fuel: ${fuel}% | Trailer: ${t.trailerCheck ? trailerStatus : '?'}
-Dispatcher: ${t.dispatcher || 'dispatch'}
-ETA: ${t.etaBuffer || t.onTimeStatus || t.aiEta || 'unknown'}
-Delivery: ${t.deliveryEarliest || '?'} to ${t.deliveryLatest || '?'}
-Reefer: Set ${t.tempSetPoint || '?'}°F | Mode: ${t.reeferMode || '?'}
-Customer: ${t.customer || '?'}
-Loaded Miles: ${t.loadedMiles || '?'}`;
+  const lines = [];
+  lines.push(`Route: ${routeDesc}`);
+  lines.push(`Status: ${t.status || t.subStatusLabel || 'Unknown'}${outOfRoute}`);
+  lines.push(`ETA: ${etaDisplay}`);
+  lines.push(`Location: ${t.location || 'Unknown'} | Miles Left: ${t.milesLeft || '?'}`);
+
+  // Truck/trailer info
+  const fuelStr = t.fuelPercent !== null && t.fuelPercent !== undefined ? `${t.fuelPercent}%` : 'Unknown';
+  const speedStr = t.currentSpeed !== null && t.currentSpeed !== undefined ? `${t.currentSpeed}mph` : '0mph';
+  lines.push(`Truck: ${t.truckId || '?'} | Fuel: ${fuelStr} | Speed: ${speedStr}`);
+
+  if (t.trailerId) {
+    let trailerStatus = t.trailerCheck || 'OK';
+    if (trailerStatus.includes('❓')) trailerStatus = 'Unknown';
+    else if (trailerStatus.includes('🔴') || trailerStatus.includes('PROBLEM')) trailerStatus = '⚠️ PROBLEM';
+    lines.push(`Trailer: ${t.trailerId} | Status: ${trailerStatus}`);
+  }
+
+  // Reefer info (important for temperature-sensitive loads)
+  if (t.tempSetPoint !== null && t.tempSetPoint !== undefined) {
+    const currentTemp = t.tempF !== null && t.tempF !== undefined ? `${t.tempF}°F` : 'Unknown';
+    lines.push(`Reefer: Set ${t.tempSetPoint}°F | Current: ${currentTemp} | Mode: ${t.reeferMode || 'Unknown'}`);
+  }
+
+  lines.push(`Dispatcher: ${t.dispatcher || 'dispatch'}`);
+  lines.push(`Customer: ${t.customer || 'Unknown'}`);
+
+  // Pickup/delivery times
+  if (t.pickupTime) {
+    const pickupDate = new Date(t.pickupTime);
+    lines.push(`Pickup: ${pickupDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`);
+  }
+  if (t.deliveryEarliest || t.deliveryLatest) {
+    const deliveryStr = t.deliveryEarliest
+      ? new Date(t.deliveryEarliest).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+      : 'TBD';
+    lines.push(`Delivery: ${deliveryStr}`);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Format trip data into context string matching 11 Labs prompt format
+ * @param {Object} t - Trip data (current/active trip)
+ * @param {Array} assignedTrips - Optional array of assigned trips
+ * @returns {string}
+ */
+function formatTripContext(t, assignedTrips) {
+  if (!t) return '';
+
+  let ctx = `[DRIVER'S CURRENT TRIP]\n`;
+  ctx += formatSingleTrip(t, true);
+
+  // Add next assigned load if available
+  if (assignedTrips && assignedTrips.length > 0) {
+    // Filter out the current trip and get the next assigned one
+    const nextLoad = assignedTrips.find(trip => trip.tripId !== t.tripId && trip.subStatus === 0);
+    if (nextLoad) {
+      ctx += `\n\n[NEXT ASSIGNED LOAD]\n`;
+      const origin = nextLoad.pickupCity || nextLoad.shipperName || 'Unknown';
+      const destination = nextLoad.deliveryCity || nextLoad.destinationName || 'Unknown';
+      ctx += `Route: ${origin} → ${destination}\n`;
+      ctx += `Status: ${nextLoad.status || 'Assigned'}\n`;
+      ctx += `ETA: ${nextLoad.etaBuffer || 'TBD'}\n`;
+      if (nextLoad.tempSetPoint !== null && nextLoad.tempSetPoint !== undefined) {
+        ctx += `Reefer: ${nextLoad.tempSetPoint}°F\n`;
+      }
+    }
+  }
+
+  return ctx;
 }
 
 /**
@@ -59,10 +121,11 @@ function formatViolationContext(driverContext) {
  * Build full context from all sources
  * @param {Object} memory - Caller memory
  * @param {string} vectorResults - Vector search results
- * @param {Object} tripData - Trip data
+ * @param {Object} tripData - Current trip data
+ * @param {Array} assignedTrips - Optional array of assigned trips
  * @returns {string}
  */
-function buildContext(memory, vectorResults, tripData) {
+function buildContext(memory, vectorResults, tripData, assignedTrips) {
   let ctx = '';
 
   // if (driverContext?.violations?.length) {
@@ -70,7 +133,7 @@ function buildContext(memory, vectorResults, tripData) {
   // }
 
   if (tripData) {
-    ctx += formatTripContext(tripData) + '\n\n';
+    ctx += formatTripContext(tripData, assignedTrips) + '\n\n';
   }
 
   if (memory?.sessions?.length > 0) {

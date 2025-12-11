@@ -114,7 +114,7 @@ async function storeMemory(callerId, userMessage, assistantMessage, driverId, tr
 }
 
 /**
- * Load trip data from Redis
+ * Load current/active trip data from Redis
  * @param {string} driverId - Driver ID
  * @returns {Promise<Object|null>}
  */
@@ -131,6 +131,48 @@ async function loadTripData(driverId) {
   } catch (err) {
     logger.error({ driverId: driverId, err: err.message }, 'Trip data load error');
     return null;
+  }
+}
+
+/**
+ * Load assigned trips from Redis (subStatus=0, next loads)
+ * @param {string} driverId - Driver ID
+ * @returns {Promise<Array>}
+ */
+async function loadAssignedTrips(driverId) {
+  if (!driverId || !redisTripData) {
+    return [];
+  }
+  try {
+    const data = await redisTripData.get('driver_assigned:' + driverId);
+    if (data) {
+      return JSON.parse(data);
+    }
+    return [];
+  } catch (err) {
+    logger.error({ driverId: driverId, err: err.message }, 'Assigned trips load error');
+    return [];
+  }
+}
+
+/**
+ * Load all trips for driver from Redis (sorted by priority)
+ * @param {string} driverId - Driver ID
+ * @returns {Promise<Array>}
+ */
+async function loadAllTrips(driverId) {
+  if (!driverId || !redisTripData) {
+    return [];
+  }
+  try {
+    const data = await redisTripData.get('driver_trips:' + driverId);
+    if (data) {
+      return JSON.parse(data);
+    }
+    return [];
+  } catch (err) {
+    logger.error({ driverId: driverId, err: err.message }, 'All trips load error');
+    return [];
   }
 }
 
@@ -171,5 +213,7 @@ module.exports = {
   loadMemory,
   storeMemory,
   loadTripData,
+  loadAssignedTrips,
+  loadAllTrips,
   checkHealth,
 };
