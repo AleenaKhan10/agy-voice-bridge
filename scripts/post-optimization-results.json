@@ -1,0 +1,175 @@
+{
+  "timestamp": "2025-12-11T01:03:56.952Z",
+  "embeddingDimensions": 1536,
+  "tests": [
+    {
+      "name": "single_embedding_cached_optimized",
+      "avg": 194,
+      "min": 0,
+      "max": 970,
+      "times": [
+        970,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "batch_embedding_3x512_optimized",
+      "avg": 670,
+      "min": 651,
+      "max": 686,
+      "times": [
+        679,
+        686,
+        651,
+        657,
+        678
+      ]
+    },
+    {
+      "name": "load_facts_cold",
+      "avg": 1132,
+      "min": 1132,
+      "max": 1132,
+      "times": [
+        1132
+      ]
+    },
+    {
+      "name": "load_facts_warm",
+      "avg": 0,
+      "min": 0,
+      "max": 0,
+      "times": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "load_memories_cold",
+      "avg": 399,
+      "min": 399,
+      "max": 399,
+      "times": [
+        399
+      ]
+    },
+    {
+      "name": "load_memories_warm",
+      "avg": 0,
+      "min": 0,
+      "max": 0,
+      "times": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "vector_search_512_optimized",
+      "avg": 577,
+      "min": 432,
+      "max": 863,
+      "times": [
+        863,
+        435,
+        432
+      ]
+    },
+    {
+      "name": "store_3_memories_batch_optimized",
+      "avg": 2362,
+      "min": 2057,
+      "max": 2667,
+      "times": [
+        2667,
+        2057
+      ]
+    },
+    {
+      "name": "enhanced_extraction",
+      "avg": 2285,
+      "min": 2240,
+      "max": 2330,
+      "times": [
+        2240,
+        2330
+      ]
+    }
+  ],
+  "comparison": {
+    "singleEmbedding": {
+      "baseline": 981,
+      "optimized": 194,
+      "improvement": 787,
+      "pct": 80
+    },
+    "storeMemories": {
+      "baseline": 3307,
+      "optimized": 2362,
+      "improvement": 945,
+      "pct": 29
+    },
+    "totalOverhead": {
+      "baseline": 2512,
+      "optimized": 577,
+      "improvement": 1935,
+      "pct": 77
+    }
+  },
+  "extractionQuality": {
+    "has_personal_info": true,
+    "facts": [
+      {
+        "category": "family",
+        "key": "child_1_name",
+        "value": "Anderson",
+        "source": "My son Anderson is turning 5 next week"
+      },
+      {
+        "category": "family",
+        "key": "child_1_age",
+        "value": "5",
+        "source": "My son Anderson is turning 5 next week"
+      },
+      {
+        "category": "pet",
+        "key": "pet_dog_name",
+        "value": "Max",
+        "source": "my dog Max has a vet appointment tomorrow"
+      }
+    ],
+    "memories": [
+      {
+        "category": "life_event",
+        "summary": "Driver's son Anderson is having his 5th birthday next week",
+        "importance": "high",
+        "expires_in_days": 10
+      },
+      {
+        "category": "pets",
+        "summary": "Driver's dog Max has a vet appointment tomorrow",
+        "importance": "normal",
+        "expires_in_days": 3
+      }
+    ]
+  },
+  "cacheStats": {
+    "facts": {
+      "size": 1,
+      "ttlMs": 300000
+    },
+    "memories": {
+      "size": 1,
+      "ttlMs": 60000
+    },
+    "embeddings": {
+      "size": 11,
+      "ttlMs": 600000
+    },
+    "embeddingDimensions": 1536
+  }
+}

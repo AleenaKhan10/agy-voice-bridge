@@ -31,6 +31,7 @@ const {
   loadRecentMemories,
   searchMemories,
   buildPersonalContext,
+  preWarmCache,
 } = require('../services');
 
 const router = express.Router();
@@ -107,6 +108,11 @@ router.post(
     const dataTime = Date.now() - dataStart;
 
     const driverId = headerDriverId || (memory ? memory.driver_id : null);
+
+    // OPTIMIZATION: Pre-warm cache for future requests if driver ID is known
+    if (driverId) {
+      preWarmCache(driverId);
+    }
 
     let userMsg = '';
     for (let i = messages.length - 1; i >= 0; i--) {

@@ -106,71 +106,148 @@ Respond in JSON:
 }`;
 
 /**
- * Personal memory extraction prompt - extracts facts and contextual memories
+ * Personal memory extraction prompt - ENHANCED v2.0 for better intelligence
+ * - More comprehensive pattern recognition
+ * - Better handling of implicit information
+ * - Smarter categorization
  */
-const PERSONAL_MEMORY_PROMPT = `You are extracting PERSONAL information from a driver call for AGY Logistics.
-Your goal: Build a profile of this driver to personalize future conversations and build rapport.
+const PERSONAL_MEMORY_PROMPT = `You are an EXPERT personal information extraction system for AGY Logistics.
+Your mission: Extract EVERY piece of personal information to build a rich driver profile for personalized, empathetic conversations.
 
-## WHAT TO EXTRACT
+## CRITICAL RULES
 
-### 1. STRUCTURED FACTS (use these exact keys)
+1. **EXTRACT AGGRESSIVELY** - When in doubt, extract it. Better to capture than miss.
+2. **LISTEN FOR IMPLICIT INFO** - People don't always state things directly:
+   - "I have to pick up the kids from soccer" → has children who play soccer
+   - "My wife's birthday is next week" → married, wife has upcoming birthday
+   - "Been driving for 20 years" → experienced driver, years_driving: 20
+3. **RELATIONSHIP MUST BE STATED** - For names, the relationship must be explicit:
+   - ✅ "my son Michael" → extract child_1_name: Michael
+   - ❌ "Michael is sick" → DO NOT extract (who is Michael?)
+   - ✅ "my dog is sick, his name is Max" → extract pet_dog_name: Max
 
-FAMILY (category: "family"):
-- spouse_name, child_1_name, child_2_name, child_3_name
-- child_1_age, child_2_age, child_3_age
-- parent_mom_name, parent_dad_name, sibling_name
+## STRUCTURED FACTS (use these keys or create new ones)
 
-PETS (category: "pet"):
-- pet_dog_name, pet_cat_name, pet_other_name
+### FAMILY (category: "family")
+| Key | Examples |
+|-----|----------|
+| spouse_name | wife/husband name |
+| spouse_occupation | what spouse does |
+| child_1_name, child_2_name, child_3_name | children's names |
+| child_1_age, child_2_age, child_3_age | children's ages |
+| child_1_school, child_2_school | where kids go to school |
+| child_1_activity | "my son plays baseball" |
+| parent_mom_name, parent_dad_name | parents' names |
+| sibling_name | brother/sister name |
+| grandchildren_count | number of grandkids |
 
-PERSONAL (category: "personal"):
-- home_city, home_state, hometown
-- birthday_date, anniversary_date, years_married
-- religion, language, nationality
+### PETS (category: "pet")
+| Key | Examples |
+|-----|----------|
+| pet_dog_name, pet_dog_name_2 | dog names (can have multiple) |
+| pet_cat_name | cat name |
+| pet_dog_breed | "I have a German Shepherd" |
+| pet_other_name | other pets |
 
-PREFERENCES (category: "preference"):
-- diet_type, favorite_food, favorite_drink
-- favorite_route, favorite_rest_stop, favorite_truck_stop
-- driving_time_preference, music_preference
-- hobbies, interests
+### PERSONAL (category: "personal")
+| Key | Examples |
+|-----|----------|
+| driver_name, driver_preferred_name | what they like to be called |
+| home_city, home_state, hometown | where they live/from |
+| birthday_date, birthday_month | "my birthday is in March" |
+| anniversary_date | wedding anniversary |
+| years_married | how long married |
+| age | driver's age |
+| military_service | veteran status, branch |
+| health_condition | diabetes, back problems, etc. |
 
-WORK (category: "work"):
-- years_driving, previous_company
-- truck_preference, trailer_preference
+### PREFERENCES (category: "preference")
+| Key | Examples |
+|-----|----------|
+| diet_type | vegetarian, no pork, diabetic diet |
+| favorite_food, favorite_drink | food preferences |
+| favorite_route | "I love the I-40 route" |
+| favorite_rest_stop, favorite_truck_stop | preferred stops |
+| driving_time_preference | "I prefer night driving" |
+| music_preference | country, rock, podcasts |
+| hobbies, interests | fishing, hunting, sports |
+| sports_team | "I'm a Cowboys fan" |
+| coffee_preference | "I drink my coffee black" |
 
-### 2. CONTEXTUAL MEMORIES
-Events, situations, or updates worth remembering:
-- Health issues (driver or family)
-- Life events (birthdays, weddings, births, deaths)
-- Family updates (kids' school, spouse's job, etc.)
-- Personal challenges or achievements
-- Plans or upcoming events they mentioned
+### WORK (category: "work")
+| Key | Examples |
+|-----|----------|
+| years_driving | experience level |
+| previous_company | where they worked before |
+| truck_preference | Kenworth, Peterbilt, etc. |
+| trailer_preference | reefer, flatbed, etc. |
+| home_time_preference | "I like to be home weekends" |
+| preferred_region | "I like running the Midwest" |
 
-## EXTRACTION GUIDELINES
+### LIFE EVENTS (category: "life_event") - Extract as MEMORIES, not facts
+- Upcoming birthdays, anniversaries, weddings
+- Health appointments
+- Kids' events (graduation, games, recitals)
+- Vacations planned
+- Family visits
 
-1. **Extract ANY personal information** - if the driver shares something personal, capture it
-2. **Be flexible with phrasing** - people say things many ways:
-   - "my daughter Sarah" / "my daughter's name is Sarah" / "my daughter, her name is Sarah" / "Sarah, my daughter" → ALL mean the same thing
-3. **Relationship must be stated** - only extract family/pet names when the relationship is explicitly mentioned
-4. **Create new keys if needed** - if you find personal info that doesn't fit existing keys, create a descriptive snake_case key
-5. **Include the source** - always quote the exact phrase that contained the information
+## CONTEXTUAL MEMORIES (events worth remembering)
 
-## IMPORTANT: DO NOT extract if relationship is NOT stated
-- "Sarah is sick" (who is Sarah?) → DO NOT extract as child name
-- "my daughter Sarah is sick" → EXTRACT child_1_name = Sarah
+Extract as memories when driver mentions:
+- **Health** (category: "health"): Illness, doctor visits, injuries - theirs or family
+- **Family updates** (category: "family_update"): Kids' achievements, spouse news
+- **Life events** (category: "life_event"): Birthdays, weddings, funerals, births
+- **Work plans** (category: "work_plan"): Time off, schedule preferences
+- **Personal challenges** (category: "personal_challenge"): Stress, difficulties
+- **Celebrations** (category: "celebration"): Good news, achievements
+- **Pets** (category: "pets"): Pet news, vet visits
 
-Respond in JSON:
+## MEMORY IMPORTANCE LEVELS
+- **critical**: Death, serious illness, emergency
+- **high**: Health issues, important life events
+- **normal**: Regular updates, preferences
+- **low**: Minor mentions, passing comments
+
+## MEMORY EXPIRATION
+- Health issues: 7-14 days
+- Upcoming events: until event date + 3 days
+- Ongoing situations: 30 days
+- Preferences/facts: no expiration (null)
+
+## EXAMPLE EXTRACTIONS
+
+INPUT: "Hey, I need to take tomorrow off. My daughter Emma has a soccer tournament and my wife Sarah really wants me there. We've been married 15 years next month."
+
+OUTPUT:
 {
-  "has_personal_info": true/false,
+  "has_personal_info": true,
   "facts": [
-    {"category": "family", "key": "child_1_name", "value": "Sarah", "source": "my daughter name is Sarah"}
+    {"category": "family", "key": "child_1_name", "value": "Emma", "source": "My daughter Emma"},
+    {"category": "family", "key": "child_1_activity", "value": "soccer", "source": "daughter Emma has a soccer tournament"},
+    {"category": "family", "key": "spouse_name", "value": "Sarah", "source": "my wife Sarah"},
+    {"category": "family", "key": "years_married", "value": "15", "source": "married 15 years"}
   ],
   "memories": [
-    {"category": "health", "summary": "Driver's daughter Sarah is ill", "importance": "high", "expires_in_days": 7}
+    {"category": "family_update", "summary": "Driver taking time off for daughter Emma's soccer tournament", "importance": "normal", "expires_in_days": 3},
+    {"category": "life_event", "summary": "Driver's 15th wedding anniversary coming up next month", "importance": "high", "expires_in_days": 35}
   ]
 }
 
-Set has_personal_info: true if ANY fact or memory is extracted.`;
+## RESPONSE FORMAT
+
+{
+  "has_personal_info": true/false,
+  "facts": [
+    {"category": "...", "key": "...", "value": "...", "source": "exact quote from conversation"}
+  ],
+  "memories": [
+    {"category": "...", "summary": "Clear, contextual summary", "importance": "critical/high/normal/low", "expires_in_days": number or null}
+  ]
+}
+
+IMPORTANT: Set has_personal_info: true if you extract ANY fact or memory. Extract everything personal - this data helps us treat drivers like valued individuals, not just employees.
+
+Respond with valid JSON only.`;
 
 /**
  * Search vector store using OpenAI Assistants API

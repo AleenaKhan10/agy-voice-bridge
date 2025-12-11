@@ -1,0 +1,177 @@
+{
+  "timestamp": "2025-12-11T00:51:29.962Z",
+  "tests": [
+    {
+      "name": "single_embedding_1536",
+      "avg": 981,
+      "min": 396,
+      "max": 1502,
+      "times": [
+        1502,
+        1156,
+        963,
+        396,
+        886
+      ]
+    },
+    {
+      "name": "batch_embedding_3x1536",
+      "avg": 1288,
+      "min": 392,
+      "max": 1923,
+      "times": [
+        1666,
+        392,
+        1923,
+        811,
+        1648
+      ]
+    },
+    {
+      "name": "single_embedding_512",
+      "avg": 413,
+      "min": 334,
+      "max": 505,
+      "times": [
+        421,
+        505,
+        402,
+        334,
+        401
+      ]
+    },
+    {
+      "name": "batch_embedding_3x512",
+      "avg": 469,
+      "min": 387,
+      "max": 576,
+      "times": [
+        387,
+        576,
+        473,
+        410,
+        499
+      ]
+    },
+    {
+      "name": "load_facts",
+      "avg": 670,
+      "min": 376,
+      "max": 1823,
+      "times": [
+        1823,
+        381,
+        376,
+        377,
+        391
+      ]
+    },
+    {
+      "name": "load_memories",
+      "avg": 378,
+      "min": 377,
+      "max": 382,
+      "times": [
+        382,
+        377,
+        378,
+        377,
+        378
+      ]
+    },
+    {
+      "name": "sequential_queries",
+      "avg": 993,
+      "min": 772,
+      "max": 1431,
+      "times": [
+        1431,
+        777,
+        772
+      ]
+    },
+    {
+      "name": "parallel_queries",
+      "avg": 879,
+      "min": 409,
+      "max": 1149,
+      "times": [
+        1149,
+        1078,
+        409
+      ]
+    },
+    {
+      "name": "vector_search_1536",
+      "avg": 483,
+      "min": 472,
+      "max": 510,
+      "times": [
+        510,
+        474,
+        472,
+        486,
+        474
+      ]
+    },
+    {
+      "name": "llm_extraction_mini",
+      "avg": 1499,
+      "min": 1316,
+      "max": 1813,
+      "times": [
+        1813,
+        1316,
+        1369
+      ]
+    },
+    {
+      "name": "store_fact",
+      "avg": 436,
+      "min": 390,
+      "max": 465,
+      "times": [
+        465,
+        453,
+        390
+      ]
+    },
+    {
+      "name": "store_memory_sequential",
+      "avg": 1149,
+      "min": 843,
+      "max": 1706,
+      "times": [
+        899,
+        1706,
+        843
+      ]
+    },
+    {
+      "name": "store_3_memories_sequential",
+      "avg": 3307,
+      "min": 3018,
+      "max": 3596,
+      "times": [
+        3018,
+        3596
+      ]
+    },
+    {
+      "name": "store_3_memories_batch",
+      "avg": 1535,
+      "min": 1528,
+      "max": 1541,
+      "times": [
+        1541,
+        1528
+      ]
+    }
+  ],
+  "summary": {
+    "chatOverhead": 2512,
+    "extractionOverheadSequential": 4806,
+    "extractionOverheadBatch": 3034,
+    "potentialSavings": 1772
+  }
+}
