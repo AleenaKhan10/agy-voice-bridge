@@ -135,6 +135,24 @@ async function loadTripData(driverId) {
 }
 
 /**
+ * Load driver profile from Redis (compiled facts: personality, family, pets, preferences)
+ * @param {string} driverId - Driver ID
+ * @returns {Promise<string|null>}
+ */
+async function loadDriverProfile(driverId) {
+  if (!driverId) {
+    return null;
+  }
+  try {
+    const data = await redis.get('profile:' + driverId);
+    return data || null;
+  } catch (err) {
+    logger.error({ driverId: driverId, err: err.message }, 'Driver profile load error');
+    return null;
+  }
+}
+
+/**
  * Load assigned trips from Redis (subStatus=0, next loads)
  * @param {string} driverId - Driver ID
  * @returns {Promise<Array>}
@@ -213,6 +231,7 @@ module.exports = {
   loadMemory,
   storeMemory,
   loadTripData,
+  loadDriverProfile,
   loadAssignedTrips,
   loadAllTrips,
   checkHealth,

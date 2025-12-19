@@ -573,6 +573,51 @@ const FACT_LABEL_MAP = {
 };
 
 /**
+ * Build personal context from Redis profile (pre-compiled string)
+ * @param {string} profile - Pre-compiled profile string from Redis
+ * @param {Array} recentMemories - Recent memories array
+ * @param {Array} relevantMemories - Semantically relevant memories
+ * @returns {string}
+ */
+function buildProfileContext(profile, recentMemories, relevantMemories) {
+  let context = '';
+
+  // Add pre-compiled profile from Redis
+  if (profile && profile.trim()) {
+    context += '[DRIVER PERSONAL INFO - Use naturally in conversation]\n';
+    context += '**IMPORTANT: When driver mentions "my wife/husband", "my daughter/son", "my cat/dog", etc., USE THE NAMES BELOW!**\n';
+    context += profile + '\n\n';
+  }
+
+  // Add recent memories
+  if (recentMemories && recentMemories.length > 0) {
+    context += '[RECENT CONTEXT - Reference naturally if relevant]\n';
+    for (const mem of recentMemories) {
+      const daysAgo = Math.floor((Date.now() - new Date(mem.created_at).getTime()) / (24 * 60 * 60 * 1000));
+      const timeLabel = daysAgo === 0 ? 'today' : daysAgo === 1 ? 'yesterday' : daysAgo + ' days ago';
+      context += '- (' + timeLabel + ') ' + mem.summary + '\n';
+    }
+    context += '\n';
+  }
+
+  // Add semantically relevant memories (if different from recent)
+  if (relevantMemories && relevantMemories.length > 0) {
+    const recentIds = new Set((recentMemories || []).map(function (m) { return m.id; }));
+    const uniqueRelevant = relevantMemories.filter(function (m) { return !recentIds.has(m.id); });
+
+    if (uniqueRelevant.length > 0) {
+      context += '[RELATED PAST CONTEXT]\n';
+      for (const mem of uniqueRelevant) {
+        context += '- ' + mem.summary + '\n';
+      }
+      context += '\n';
+    }
+  }
+
+  return context;
+}
+
+/**
  * Build personal context string from facts and memories
  * @param {Object} facts - Driver facts object
  * @param {Array} recentMemories - Recent memories array
@@ -727,6 +772,7 @@ module.exports = {
   storeFacts,
   storeMemories,
   storeExtraction,
+  buildProfileContext,
   buildPersonalContext,
   checkHealth,
   preWarmCache,

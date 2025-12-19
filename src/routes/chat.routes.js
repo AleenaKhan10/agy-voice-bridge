@@ -18,6 +18,7 @@ const {
   loadMemory,
   storeMemory,
   loadTripData,
+  loadDriverProfile,
   loadAssignedTrips,
   searchVectorStore,
   createChatCompletionStream,
@@ -28,10 +29,9 @@ const {
   runPeriodicExtraction,
   broadcast,
   trackCall,
-  loadDriverFacts,
   loadRecentMemories,
   searchMemories,
-  buildPersonalContext,
+  buildProfileContext,
   preWarmCache,
 } = require('../services');
 
@@ -72,21 +72,21 @@ router.post(
 
     // Run Redis + Supabase calls in parallel when headerDriverId is available
     const dataStart = Date.now();
-    let memory, tripData, assignedTrips, driverFacts, recentMemories;
+    let memory, tripData, assignedTrips, driverProfile, recentMemories;
 
     if (headerDriverId) {
       // Parallel fetch - saves ~270ms
-      const [memoryResult, tripResult, assignedResult, factsResult, memoriesResult] = await Promise.all([
+      const [memoryResult, tripResult, assignedResult, profileResult, memoriesResult] = await Promise.all([
         loadMemory(callerId),
         loadTripData(headerDriverId),
         loadAssignedTrips(headerDriverId),
-        loadDriverFacts(headerDriverId),
+        loadDriverProfile(headerDriverId),
         loadRecentMemories(headerDriverId, 30, 5),
       ]);
       memory = memoryResult;
       tripData = tripResult;
       assignedTrips = assignedResult;
-      driverFacts = factsResult;
+      driverProfile = profileResult;
       recentMemories = memoriesResult;
     } else {
       // Sequential fetch - need memory first to get driverId
@@ -94,20 +94,20 @@ router.post(
       const memoryDriverId = memory ? memory.driver_id : null;
 
       if (memoryDriverId) {
-        const [tripResult, assignedResult, factsResult, memoriesResult] = await Promise.all([
+        const [tripResult, assignedResult, profileResult, memoriesResult] = await Promise.all([
           loadTripData(memoryDriverId),
           loadAssignedTrips(memoryDriverId),
-          loadDriverFacts(memoryDriverId),
+          loadDriverProfile(memoryDriverId),
           loadRecentMemories(memoryDriverId, 30, 5),
         ]);
         tripData = tripResult;
         assignedTrips = assignedResult;
-        driverFacts = factsResult;
+        driverProfile = profileResult;
         recentMemories = memoriesResult;
       } else {
         tripData = null;
         assignedTrips = [];
-        driverFacts = {};
+        driverProfile = null;
         recentMemories = [];
       }
     }
@@ -150,7 +150,7 @@ router.post(
         session_id: sessionInfo.session_id,
         session_type: sessionInfo.session_type,
         data_fetch_ms: dataTime,
-        facts_count: Object.keys(driverFacts).length,
+        has_profile: !!driverProfile,
         memories_count: recentMemories.length,
         message_preview: userMsg.substring(0, 40),
       },
@@ -171,7 +171,7 @@ router.post(
       trip_id: tripId,
       message: userMsg.substring(0, 100),
       data_fetch_ms: dataTime,
-      personal_facts: Object.keys(driverFacts).length,
+      has_profile: !!driverProfile,
       recent_memories: recentMemories.length,
       messages: messages,
     });
@@ -190,8 +190,8 @@ router.post(
       shouldSearchMemories ? searchMemories(driverId, userMsg, { limit: 3, daysBack: 90 }) : Promise.resolve([]),
     ]);
 
-    // Build personal context from Supabase data
-    const personalContext = buildPersonalContext(driverFacts, recentMemories, relevantMemories);
+    // Build personal context from Redis profile
+    const personalContext = buildProfileContext(driverProfile, recentMemories, relevantMemories);
 
     // Build operational context (trip, session memory, vector search, assigned trips)
     const operationalContext = buildContext(memory, vectorResults, tripData, assignedTrips);
