@@ -7,7 +7,7 @@ const cors = require('cors');
 const http = require('http');
 const pinoHttp = require('pino-http');
 const { VERSION_NAME, ENV } = require('./src/config');
-const { chatRoutes, healthRoutes, docsRoutes } = require('./src/routes');
+const { chatRoutes, healthRoutes, docsRoutes, directoryRoutes } = require('./src/routes');
 const { initWebSocket, logger } = require('./src/services');
 const { errorHandler, notFoundHandler, apiKeyAuth } = require('./src/middleware');
 
@@ -55,6 +55,7 @@ app.use(function (req, res, next) {
 app.use(chatRoutes);
 app.use(healthRoutes);
 app.use(docsRoutes);
+app.use('/directory', directoryRoutes);
 
 // Error handling
 app.use(notFoundHandler);

@@ -25,6 +25,11 @@ const MEMORIES_CACHE_TTL_MS = 60 * 1000; // 1 minute (shorter TTL)
 const embeddingCache = new Map();
 const EMBEDDING_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
+// In-memory cache for RC directory (rarely changes)
+let directoryCache = null;
+let directoryCacheTimestamp = 0;
+const DIRECTORY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
 // Initialize Supabase client
 let supabase = null;
 
@@ -313,6 +318,77 @@ async function searchMemories(driverId, query, options) {
   } catch (err) {
     log.error({ driverId, err: err.message }, 'Search memories error');
     return [];
+  }
+}
+
+/**
+ * Load RingCentral directory from Supabase public schema (with caching)
+ * Used for call transfers - provides list of available contacts
+ * @returns {Promise<Array>}
+ */
+async function loadRcDirectory() {
+  log.info({
+    cacheExists: !!directoryCache,
+    cacheAge: directoryCache ? Math.round((Date.now() - directoryCacheTimestamp) / 1000) + 's' : 'N/A',
+    cacheTTL: DIRECTORY_CACHE_TTL_MS / 1000 + 's'
+  }, '[RC_DIRECTORY] Loading directory...');
+
+  // Return cached data if valid
+  if (directoryCache && Date.now() - directoryCacheTimestamp < DIRECTORY_CACHE_TTL_MS) {
+    log.info({
+      count: directoryCache.length,
+      cached: true,
+      departments: [...new Set(directoryCache.map(d => d.department))].join(', ')
+    }, '[RC_DIRECTORY] Returning cached directory');
+    return directoryCache;
+  }
+
+  if (!supabase) {
+    log.warn('[RC_DIRECTORY] Supabase not configured - directory unavailable');
+    return [];
+  }
+
+  try {
+    const start = Date.now();
+    log.info('[RC_DIRECTORY] Querying Supabase public.rc_directory...');
+
+    // Query public schema explicitly (client defaults to 'dev')
+    const { data, error } = await supabase
+      .schema('public')
+      .from('rc_directory')
+      .select('name, first_name, last_name, extension, direct_number, department, job_title, routing_keywords, is_department_line')
+      .eq('status', 'Enabled')
+      .order('department')
+      .order('name');
+
+    if (error) {
+      log.error({ err: error.message, code: error.code }, '[RC_DIRECTORY] Supabase query error');
+      return directoryCache || [];
+    }
+
+    directoryCache = data || [];
+    directoryCacheTimestamp = Date.now();
+
+    // Log detailed directory info
+    const departments = [...new Set(directoryCache.map(d => d.department))];
+    const sampleEntries = directoryCache.slice(0, 3).map(d => ({
+      name: d.name || `${d.first_name} ${d.last_name}`,
+      dept: d.department,
+      number: d.direct_number || d.extension
+    }));
+
+    log.info({
+      count: directoryCache.length,
+      ms: Date.now() - start,
+      departments: departments,
+      departmentCount: departments.length,
+      sampleEntries: sampleEntries
+    }, '[RC_DIRECTORY] Directory loaded from Supabase');
+
+    return directoryCache;
+  } catch (err) {
+    log.error({ err: err.message, stack: err.stack }, '[RC_DIRECTORY] Exception loading directory');
+    return directoryCache || [];
   }
 }
 
@@ -769,6 +845,7 @@ module.exports = {
   loadCallerFacts,
   loadRecentMemories,
   searchMemories,
+  loadRcDirectory,
   storeFacts,
   storeMemories,
   storeExtraction,

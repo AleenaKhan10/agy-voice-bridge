@@ -118,6 +118,42 @@ function formatViolationContext(driverContext) {
 }
 
 /**
+ * Format RingCentral directory for LLM context
+ * Used for call transfers - provides list of available contacts
+ * @param {Array} directory - Array of directory entries
+ * @returns {string}
+ */
+function formatDirectoryContext(directory) {
+  if (!directory || directory.length === 0) {
+    console.log('[RC_DIRECTORY_CONTEXT] No directory entries to format');
+    return '';
+  }
+
+  console.log(`[RC_DIRECTORY_CONTEXT] Formatting ${directory.length} directory entries for LLM context`);
+
+  let ctx = '[COMPANY DIRECTORY - FOR CALL TRANSFERS]\n';
+  ctx += 'When driver asks to speak with someone or be transferred:\n';
+  ctx += '1. Call "lookup_directory_contact" tool with the person\'s name from the list below\n';
+  ctx += '2. Use the phone_number from the response to call "transfer_to_number" tool\n\n';
+
+  // List all valid names for spelling reference
+  ctx += 'VALID NAMES (use these exact spellings with lookup_directory_contact):\n';
+  for (const entry of directory) {
+    const name = entry.name || `${entry.first_name || ''} ${entry.last_name || ''}`.trim();
+    const firstName = entry.first_name || name.split(' ')[0];
+    const dept = entry.department || 'Other';
+
+    ctx += `- "${firstName}" or "${name}" (${dept})\n`;
+  }
+  ctx += '\nDepartment keywords: "dispatch", "safety", "accounting"\n\n';
+
+  const departments = [...new Set(directory.map(d => d.department))];
+  console.log(`[RC_DIRECTORY_CONTEXT] Formatted directory: ${directory.length} contacts in ${departments.length} departments, context length: ${ctx.length} chars`);
+
+  return ctx;
+}
+
+/**
  * Build full context from all sources
  * @param {Object} memory - Caller memory
  * @param {string} vectorResults - Vector search results
@@ -189,5 +225,6 @@ Example: Driver mentioned accident in Call 1, you asked about it in Call 2 → D
 module.exports = {
   formatTripContext,
   formatViolationContext,
+  formatDirectoryContext,
   buildContext,
 };

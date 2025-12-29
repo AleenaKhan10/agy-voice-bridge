@@ -12,6 +12,7 @@ const {
   needsVectorSearch,
   isSimpleMessage,
   buildContext,
+  formatDirectoryContext,
   isUserEnding,
 } = require('../utils');
 const {
@@ -20,6 +21,7 @@ const {
   loadTripData,
   loadDriverProfile,
   loadAssignedTrips,
+  loadRcDirectory,
   searchVectorStore,
   createChatCompletionStream,
   createChatCompletion,
@@ -72,43 +74,48 @@ router.post(
 
     // Run Redis + Supabase calls in parallel when headerDriverId is available
     const dataStart = Date.now();
-    let memory, tripData, assignedTrips, driverProfile, recentMemories;
+    let memory, tripData, assignedTrips, driverProfile, recentMemories, directory;
 
     if (headerDriverId) {
       // Parallel fetch - saves ~270ms
-      const [memoryResult, tripResult, assignedResult, profileResult, memoriesResult] = await Promise.all([
+      const [memoryResult, tripResult, assignedResult, profileResult, memoriesResult, directoryResult] = await Promise.all([
         loadMemory(callerId),
         loadTripData(headerDriverId),
         loadAssignedTrips(headerDriverId),
         loadDriverProfile(headerDriverId),
         loadRecentMemories(headerDriverId, 30, 5),
+        loadRcDirectory(),
       ]);
       memory = memoryResult;
       tripData = tripResult;
       assignedTrips = assignedResult;
       driverProfile = profileResult;
       recentMemories = memoriesResult;
+      directory = directoryResult;
     } else {
       // Sequential fetch - need memory first to get driverId
       memory = await loadMemory(callerId);
       const memoryDriverId = memory ? memory.driver_id : null;
 
       if (memoryDriverId) {
-        const [tripResult, assignedResult, profileResult, memoriesResult] = await Promise.all([
+        const [tripResult, assignedResult, profileResult, memoriesResult, directoryResult] = await Promise.all([
           loadTripData(memoryDriverId),
           loadAssignedTrips(memoryDriverId),
           loadDriverProfile(memoryDriverId),
           loadRecentMemories(memoryDriverId, 30, 5),
+          loadRcDirectory(),
         ]);
         tripData = tripResult;
         assignedTrips = assignedResult;
         driverProfile = profileResult;
         recentMemories = memoriesResult;
+        directory = directoryResult;
       } else {
         tripData = null;
         assignedTrips = [];
         driverProfile = null;
         recentMemories = [];
+        directory = await loadRcDirectory();
       }
     }
     const dataTime = Date.now() - dataStart;
@@ -193,11 +200,33 @@ router.post(
     // Build personal context from Redis profile
     const personalContext = buildProfileContext(driverProfile, recentMemories, relevantMemories);
 
+    // Build directory context for call transfers
+    log.info({
+      directoryLoaded: !!directory,
+      directoryCount: directory ? directory.length : 0,
+      callerId: callerId
+    }, '[RC_DIRECTORY] Building directory context for chat request');
+
+    const directoryContext = formatDirectoryContext(directory);
+
+    log.info({
+      directoryContextLength: directoryContext.length,
+      hasDirectoryContext: directoryContext.length > 0,
+      preview: directoryContext.substring(0, 200)
+    }, '[RC_DIRECTORY] Directory context built');
+
     // Build operational context (trip, session memory, vector search, assigned trips)
     const operationalContext = buildContext(memory, vectorResults, tripData, assignedTrips);
 
-    // Combine contexts
-    const context = personalContext + operationalContext;
+    // Combine contexts: personal + directory + operational
+    const context = personalContext + directoryContext + operationalContext;
+
+    log.info({
+      personalContextLen: personalContext.length,
+      directoryContextLen: directoryContext.length,
+      operationalContextLen: operationalContext.length,
+      totalContextLen: context.length
+    }, '[CONTEXT] Combined context lengths');
 
     const gptMessages = messages.slice();
     let sysIdx = -1;
