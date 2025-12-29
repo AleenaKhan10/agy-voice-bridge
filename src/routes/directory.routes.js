@@ -9,6 +9,92 @@ const router = express.Router();
 const log = logger.child({ module: 'directory-routes' });
 
 /**
+ * Department configuration with main line numbers and keywords
+ */
+const DEPARTMENTS = {
+  BILLING: {
+    name: 'Billing & Accounting',
+    phone: '+13122242402',
+    keywords: [
+      'billing', 'accounting', 'accounts', 'payment', 'invoice', 'money',
+      'factoring', 'comcheck', 'lumper', 'detention pay', 'accessorial',
+      'receivables', 'payables',
+    ],
+  },
+  DISPATCH: {
+    name: 'Dispatch',
+    phone: '+12243425542',
+    keywords: [
+      'dispatch', 'shipment', 'delivery', 'load', 'freight', 'tracking',
+      'eta', 'pickup', 'driver assignment', 'route', 'broker', 'shipper',
+      'receiver', 'appointment', 'reschedule', 'delay',
+    ],
+  },
+  MAINTENANCE: {
+    name: 'Maintenance',
+    phone: '+12243425588',
+    keywords: [
+      'maintenance', 'repair', 'breakdown', 'truck', 'tractor', 'trailer',
+      'reefer', 'refrigeration unit', 'tire', 'shop', 'service', 'mechanical',
+      'equipment issue',
+    ],
+  },
+  SAFETY: {
+    name: 'Safety',
+    phone: '+16306338559',
+    keywords: [
+      'safety', 'compliance', 'dot', 'regulation', 'training', 'accident',
+      'incident', 'violation', 'inspection', 'drug test', 'injury',
+      'hours of service', 'logbook',
+    ],
+  },
+  AFTERHOURS: {
+    name: 'After Hours',
+    phone: '+12243425585',
+    keywords: [
+      'after hours', 'afterhours', 'emergency', 'night support', 'weekend',
+      'office closed',
+    ],
+  },
+  RECRUITING: {
+    name: 'Recruiting',
+    phone: '+18006668329',
+    keywords: [
+      'recruiting', 'hiring', 'job', 'career', 'driver position', 'employment',
+      'apply', 'application', 'cdl', 'owner operator', 'company driver',
+    ],
+  },
+  CEO: {
+    name: 'CEO / Executive',
+    phone: '+16305866349',
+    keywords: [
+      'ceo', 'executive', 'owner', 'management', 'corporate', 'escalation',
+    ],
+  },
+};
+
+/**
+ * Check if search query matches a department keyword
+ * @param {string} query - Normalized search query
+ * @returns {Object|null} - Department info or null
+ */
+function matchDepartment(query) {
+  for (const [key, dept] of Object.entries(DEPARTMENTS)) {
+    for (const keyword of dept.keywords) {
+      if (query.includes(keyword) || keyword.includes(query)) {
+        return {
+          type: 'department',
+          key: key,
+          name: dept.name,
+          phone_number: dept.phone,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Normalize a string for comparison (lowercase, remove extra spaces)
  * @param {string} str - String to normalize
  * @returns {string}
@@ -41,7 +127,7 @@ function similarity(a, b) {
 
 /**
  * GET /directory/lookup
- * Lookup a person in the RC directory by name
+ * Lookup a person or department in the RC directory by name/keyword
  * Query params: name (required), fuzzy (optional, default true)
  * Returns: { found: boolean, contact: {...}, matches: [...] }
  */
@@ -60,6 +146,36 @@ router.get(
     const searchName = normalize(name);
     log.info({ searchName, fuzzy }, '[DIRECTORY_LOOKUP] Searching for contact');
 
+    // Check department keywords first
+    const deptMatch = matchDepartment(searchName);
+    if (deptMatch) {
+      log.info({
+        searchName,
+        found: true,
+        type: 'department',
+        department: deptMatch.name,
+        phone: deptMatch.phone_number,
+      }, '[DIRECTORY_LOOKUP] Department keyword matched');
+
+      return res.json({
+        found: true,
+        contact: {
+          name: deptMatch.name,
+          department: deptMatch.name,
+          job_title: 'Department Main Line',
+          phone_number: deptMatch.phone_number,
+        },
+        phone_number: deptMatch.phone_number,
+        matches: [{
+          name: deptMatch.name,
+          department: deptMatch.name,
+          job_title: 'Department Main Line',
+          phone_number: deptMatch.phone_number,
+          score: 1,
+        }],
+      });
+    }
+
     // Load directory (cached)
     const directory = await loadRcDirectory();
 
@@ -72,7 +188,7 @@ router.get(
       });
     }
 
-    // Search for matches
+    // Search for matches in individual contacts
     const matches = [];
     let bestMatch = null;
     let bestScore = 0;
@@ -133,7 +249,7 @@ router.get(
 
 /**
  * POST /directory/lookup
- * Lookup a person in the RC directory by name (POST variant for tool calls)
+ * Lookup a person or department in the RC directory by name/keyword (POST variant for tool calls)
  * Body: { name: string }
  * Returns: { found: boolean, phone_number: string, contact: {...} }
  */
@@ -152,6 +268,30 @@ router.post(
     const searchName = normalize(name);
     log.info({ searchName }, '[DIRECTORY_LOOKUP] POST - Searching for contact');
 
+    // Check department keywords first
+    const deptMatch = matchDepartment(searchName);
+    if (deptMatch) {
+      log.info({
+        searchName,
+        found: true,
+        type: 'department',
+        department: deptMatch.name,
+        phone: deptMatch.phone_number,
+      }, '[DIRECTORY_LOOKUP] POST - Department keyword matched');
+
+      return res.json({
+        found: true,
+        phone_number: deptMatch.phone_number,
+        contact: {
+          name: deptMatch.name,
+          department: deptMatch.name,
+          job_title: 'Department Main Line',
+          phone_number: deptMatch.phone_number,
+        },
+        confidence: 1,
+      });
+    }
+
     // Load directory (cached)
     const directory = await loadRcDirectory();
 
@@ -163,7 +303,7 @@ router.post(
       });
     }
 
-    // Search for best match
+    // Search for best match in individual contacts
     let bestMatch = null;
     let bestScore = 0;
 

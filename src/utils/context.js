@@ -133,11 +133,21 @@ function formatDirectoryContext(directory) {
 
   let ctx = '[COMPANY DIRECTORY - FOR CALL TRANSFERS]\n';
   ctx += 'When driver asks to speak with someone or be transferred:\n';
-  ctx += '1. Call "lookup_directory_contact" tool with the person\'s name from the list below\n';
+  ctx += '1. Call "lookup_directory_contact" tool with the name or keyword\n';
   ctx += '2. Use the phone_number from the response to call "transfer_to_number" tool\n\n';
 
-  // List all valid names for spelling reference
-  ctx += 'VALID NAMES (use these exact spellings with lookup_directory_contact):\n';
+  // Department keywords section
+  ctx += 'DEPARTMENT KEYWORDS (use these for general department transfers):\n';
+  ctx += '- BILLING: "billing", "accounting", "payment", "invoice", "factoring", "comcheck", "lumper", "detention pay"\n';
+  ctx += '- DISPATCH: "dispatch", "load", "freight", "shipment", "delivery", "tracking", "eta", "broker", "shipper"\n';
+  ctx += '- MAINTENANCE: "maintenance", "repair", "breakdown", "truck", "tractor", "trailer", "reefer", "tire", "shop"\n';
+  ctx += '- SAFETY: "safety", "compliance", "dot", "accident", "incident", "violation", "inspection", "drug test", "injury"\n';
+  ctx += '- AFTER HOURS: "after hours", "emergency", "night support", "weekend", "office closed"\n';
+  ctx += '- RECRUITING: "recruiting", "hiring", "job", "career", "cdl", "apply", "application"\n';
+  ctx += '- CEO/EXECUTIVE: "ceo", "executive", "owner", "management", "escalation"\n\n';
+
+  // Individual contacts section
+  ctx += 'INDIVIDUAL CONTACTS (use exact name spellings):\n';
   for (const entry of directory) {
     const name = entry.name || `${entry.first_name || ''} ${entry.last_name || ''}`.trim();
     const firstName = entry.first_name || name.split(' ')[0];
@@ -145,7 +155,7 @@ function formatDirectoryContext(directory) {
 
     ctx += `- "${firstName}" or "${name}" (${dept})\n`;
   }
-  ctx += '\nDepartment keywords: "dispatch", "safety", "accounting"\n\n';
+  ctx += '\n';
 
   const departments = [...new Set(directory.map(d => d.department))];
   console.log(`[RC_DIRECTORY_CONTEXT] Formatted directory: ${directory.length} contacts in ${departments.length} departments, context length: ${ctx.length} chars`);
